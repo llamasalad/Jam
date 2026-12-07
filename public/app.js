@@ -3151,7 +3151,7 @@ function openCtxMenu(e, t) {
     }
 
     if (ctxGoAlbum) {
-        const showAlbum = isMobile() && !isUnowned && targetTracks.length === 1 && !inAlbumDetail && !!t.album;
+        const showAlbum = !isUnowned && targetTracks.length === 1 && !inAlbumDetail && !!t.album;
         ctxGoAlbum.style.display = showAlbum ? 'flex' : 'none';
         if (showAlbum) {
             ctxGoAlbum.onclick = () => {

@@ -1046,7 +1046,7 @@ body {
 
 #playlist-detail-name {
   margin: 0;
-  font-size: 40px;
+  font-size: 30px;
   font-weight: 600;
   text-wrap: auto;
   text-align: left;
@@ -2768,6 +2768,11 @@ body.detail-view .group-header {
   display: none;
 }
 
+.interactive-album,
+.interactive-separator {
+  display: none;
+}
+
 body:has(#detail-album-cover-img) #track-list .interactive-artist,
 body:has(#detail-album-cover-img) #track-list .interactive-album,
 body:has(#detail-album-cover-img) #track-list .interactive-separator {
@@ -3059,8 +3064,7 @@ body.menu-open .queue-remove {
     display: none !important;
   }
 
-  #ctx-go-artist,
-  #ctx-go-album {
+  #ctx-go-artist {
     display: none !important;
   }
 
