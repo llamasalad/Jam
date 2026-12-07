@@ -16,6 +16,11 @@
   unicode-range: U+0020-007E, U+00A0-00A1, U+00A6-00A9, U+00AC-00B0, U+00B2-00B3, U+00B6, U+00B9, U+00BC-00BD, U+00BF-00DD, U+00DF-00EF, U+00F1-00F6, U+00F8-00FD, U+00FF, U+2018, U+201C-201D, U+2020-2021, U+2030, U+2032-2033, U+203C, U+20A0, U+20A2-20A3, U+20A6, U+20A8, U+20AC-20AE, U+20B1, U+20B3-20B6, U+20B8;
 }
 
+@font-face {
+  font-family: 'Sans';
+  src: url('/fonts/sans.woff2') format('woff2');
+}
+
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
@@ -1041,11 +1046,11 @@ body {
 
 #playlist-detail-name {
   margin: 0;
-  font-size: 30px;
+  font-size: 40px;
   font-weight: 600;
   text-wrap: auto;
   text-align: left;
-  font-family: begav;
+  font-family: sans;
 }
 
 .playlist-detail-sub {
@@ -2029,7 +2034,6 @@ body.player-open #main {
   margin-bottom: 10px;
   color: var(--accent);
   align-items: center;
-  font-family: begav;
 }
 
 #suggested-container,
@@ -2244,22 +2248,27 @@ body.player-open #main {
 
 #smart-mixes-container .suggested-card[data-mix-id="random"] {
   background-color: rgb(139, 92, 246);
+  --mix-accent: #d8b4fe;
 }
 
 #smart-mixes-container .suggested-card[data-mix-id="charts"] {
   background-color: rgb(177, 109, 21);
+  --mix-accent: #fde047;
 }
 
 #smart-mixes-container .suggested-card[data-mix-id="upbeat"] {
   background-color: rgb(244, 63, 94);
+  --mix-accent: #fda4af;
 }
 
 #smart-mixes-container .suggested-card[data-mix-id="chill"] {
   background-color: rgb(16, 185, 129);
+  --mix-accent: #6ee7b7;
 }
 
 #smart-mixes-container .suggested-card[data-mix-id="flow"] {
   background-color: rgb(14, 165, 233);
+  --mix-accent: #7dd3fc;
 }
 
 #smart-mixes-container .suggested-card[data-mix-id="random"]::after,
@@ -2270,12 +2279,32 @@ body.player-open #main {
   background: transparent;
 }
 
-#smart-mixes-container .suggested-card[data-mix-id="random"],
-#smart-mixes-container .suggested-card[data-mix-id="upbeat"],
-#smart-mixes-container .suggested-card[data-mix-id="chill"],
-#smart-mixes-container .suggested-card[data-mix-id="charts"],
-#smart-mixes-container .suggested-card[data-mix-id="flow"] .suggested-title {
-  font-family: begav;
+#smart-mixes-container .suggested-info {
+  padding: 8px;
+}
+
+#smart-mixes-container .suggested-title {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  overflow: visible;
+  font-family: inherit;
+  font-size: 20px;
+}
+
+#smart-mixes-container .mix-badge-num {
+  background: var(--mix-accent, var(--accent));
+  color: #0d0d0f;
+  font-family: sans;
+  font-weight: 600;
+  line-height: 1;
+}
+
+#smart-mixes-container .mix-badge-num {
+  font-size: 28px;
+  padding: 5px 8px;
+  font-variant-numeric: tabular-nums;
 }
 
 .smart-playlist-cover-overlay[data-mix-id="random"] {
@@ -3400,7 +3429,7 @@ body.menu-open .queue-remove {
     font-size: 50px;
     padding: 10px;
     color: var(--text);
-    font-family: 'Begav';
+    font-family: begav;
   }
 
   .sidebar-nav {

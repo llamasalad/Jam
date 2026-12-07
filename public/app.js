@@ -816,10 +816,10 @@ let adaptiveMode = localStorage.getItem('adaptive_mode') === 'true';
 let canvasDisabled = localStorage.getItem('canvas_disabled') === 'true';
 
 const SMART_PLAYLISTS = [
-    { id: 'smart:random', name: 'Mix 1', image: '', tracks: [] },
-    { id: 'smart:genre:upbeat', name: 'Mix 2', image: '', tracks: [] },
-    { id: 'smart:genre:chill', name: 'Mix 3', image: '', tracks: [] },
-    { id: 'smart:genre:flow', name: 'Mix 4', image: '', tracks: [] },
+    { id: 'smart:random', name: 'Daily Mix 1', image: '', tracks: [] },
+    { id: 'smart:genre:upbeat', name: 'Daily Mix 2', image: '', tracks: [] },
+    { id: 'smart:genre:chill', name: 'Daily Mix 3', image: '', tracks: [] },
+    { id: 'smart:genre:flow', name: 'Daily Mix 4', image: '', tracks: [] },
     { id: 'smart:charts', name: 'Hits', image: '', tracks: [] },
     { id: 'smart:favorites', name: 'Favorites', image: '', tracks: [] },
     { id: 'smart:wishlist', name: 'Wishlist', image: '', tracks: [] },
@@ -1572,7 +1572,23 @@ function renderSmartMixesCards(force = false) {
 
         const titleLabel = document.createElement('div');
         titleLabel.className = 'suggested-title';
-        titleLabel.textContent = pl.name;
+        const mixNameMatch = pl.name.match(/^(.+?)\s+(\d+)$/);
+        if (mixNameMatch) {
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'mix-badge-label';
+            labelSpan.textContent = mixNameMatch[1];
+
+            const numSpan = document.createElement('span');
+            numSpan.className = 'mix-badge-num';
+            numSpan.textContent = mixNameMatch[2].padStart(2, '0');
+
+            titleLabel.append(labelSpan, numSpan);
+        } else {
+            const labelSpan = document.createElement('span');
+            labelSpan.className = 'mix-badge-label';
+            labelSpan.textContent = pl.name;
+            titleLabel.append(labelSpan);
+        }
 
         const subLabel = document.createElement('div');
         subLabel.className = 'suggested-artist';
@@ -7378,7 +7394,7 @@ function applyDetailAdaptiveBackground(imgEl) {
             const detailEl = imgEl.closest('#playlist-detail');
             if (detailEl) {
                 detailEl.style.setProperty('--detail-adaptive-color', color);
-                detailEl.style.background = `linear-gradient(${color} 50%, var(--bg) 100%)`;
+                detailEl.style.background = `linear-gradient(${color} 0%, var(--bg) 50%)`;
                 detailEl.classList.add('adaptive-detail');
             }
         } catch (e) { }
