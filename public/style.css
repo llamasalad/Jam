@@ -1066,11 +1066,12 @@ body {
   flex-shrink: 0;
 }
 
-body:has(#detail-album-cover-img) #playlist-detail-count {
+#playlist-detail:has(#detail-album-cover-img) #playlist-detail-count {
   font-size: 20px;
 }
 
 .playlist-detail-artist {
+  font-family: sans;
   font-size: 20px;
   font-weight: 600;
   color: var(--muted);
@@ -2792,6 +2793,10 @@ body.album-detail-view #track-list .track-content,
 .album-track .track-content {
   grid-template-columns: 1fr auto;
   min-height: 56px;
+}
+
+#playlist-detail:has(#detail-artist-image) #playlist-detail-name {
+  font-size: 40px;
 }
 
 body:has(#detail-artist-image) #track-list .track:not(.featured-track) .interactive-artist,
