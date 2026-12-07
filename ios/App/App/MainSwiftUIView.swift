@@ -385,7 +385,7 @@ private struct TrackInfoView: View {
                 state.openAlbumDetail()
                 dismiss()
             }) {
-                MarqueeText(text: state.title.isEmpty ? "Not Playing" : state.title, font: .title2, alignment: .center)
+                MarqueeText(text: state.title.isEmpty ? "Not Playing" : state.title, font: .title2, alignment: .left)
                     .fontWeight(.bold)
                     .foregroundStyle(.primary)
             }
@@ -395,7 +395,7 @@ private struct TrackInfoView: View {
                 state.openArtistDetail()
                 dismiss()
             }) {
-                MarqueeText(text: state.artist.isEmpty ? " " : state.artist, font: .title3, alignment: .center)
+                MarqueeText(text: state.artist.isEmpty ? " " : state.artist, font: .title3, alignment: .left)
                     .fontWeight(.medium)
                     .foregroundStyle(.secondary)
             }
@@ -444,7 +444,7 @@ private struct LyricSnippetView: View {
                     Text(displayedCurrentLyric)
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(.primary)
-                        .multilineTextAlignment(.center)
+                        .multilineTextAlignment(.left)
                         .lineLimit(nil)
                 }
 
@@ -452,7 +452,7 @@ private struct LyricSnippetView: View {
                 Text(isNextBreak ? " " : displayedNextLyric)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .multilineTextAlignment(.left)
                     .lineLimit(nil)
             }
             .frame(maxWidth: .infinity)

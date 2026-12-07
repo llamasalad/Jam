@@ -3869,6 +3869,11 @@ body.menu-open .queue-remove {
     touch-action: manipulation;
   }
 
+  #exp-lyrics-wrap,
+  #exp-info {
+    text-align: left;
+  }
+
   #exp-content {
     padding: 0 20px calc(40px + env(safe-area-inset-bottom, 0px));
     gap: 0;
@@ -3895,7 +3900,7 @@ body.menu-open .queue-remove {
 
   #exp-cover-wrap {
     width: min(80vw, 280px);
-    margin: 12px auto 12px !important;
+    margin: 12px auto 20px !important;
     box-shadow: 0 16px 48px rgba(0, 0, 0, .6);
     align-self: center !important;
   }
