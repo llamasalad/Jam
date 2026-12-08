@@ -2218,6 +2218,8 @@ function renderList() {
                             <div class="playlist-detail-artist${albumTrack?.artist ? ' interactable' : ''}">${escHtml(artistName)}</div>
                             <span class="playlist-detail-sep">&middot;</span>
                             <div id="playlist-detail-count">${countText}</div>
+                            <span class="playlist-detail-sep playlist-detail-release-sep" style="display:none">&middot;</span>
+                            <div id="playlist-detail-release-date" style="display:none"></div>
                         </div>
                     </div>
                     ${buttonsHtml}
@@ -2267,6 +2269,7 @@ function renderList() {
                 if (shuffleBtn) {
                     shuffleBtn.onclick = playBtn ? playBtn.onclick : null;
                 }
+                loadAlbumReleaseDate(title, albumTrack?.artist || '', headerContainer);
             }, 0);
 
         } else if (currentDetailView.type === 'artist') {
@@ -4201,6 +4204,83 @@ function clearArtistImageCache() {
     console.log('Artist image cache cleared');
 }
 
+let albumReleaseDateCache = {};
+try {
+    albumReleaseDateCache = JSON.parse(localStorage.getItem('jam_album_release_cache') || '{}');
+} catch (e) {
+    albumReleaseDateCache = {};
+}
+const albumReleaseDateRequests = {};
+
+function formatAlbumReleaseDate(rawDate) {
+    if (!rawDate || typeof rawDate !== 'string') return '';
+    const trimmed = rawDate.trim();
+    const parts = trimmed.match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/);
+    if (!parts) return trimmed;
+    const year = parseInt(parts[1], 10);
+    if (!year) return '';
+    if (!parts[2]) return String(year);
+    const month = parseInt(parts[2], 10);
+    const day = parts[3] ? parseInt(parts[3], 10) : null;
+    if (month < 1 || month > 12) return String(year);
+    const dateObj = new Date(Date.UTC(year, month - 1, day || 1));
+    if (day && day >= 1 && day <= 31) {
+        return dateObj.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    }
+    return dateObj.toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+}
+
+async function fetchAlbumReleaseDate(album, artist) {
+    const cleanAlbum = (album || '').trim();
+    const cleanArtist = (artist || '').trim();
+    if (!cleanAlbum) return null;
+    const key = `${cleanArtist.toLowerCase()}::${cleanAlbum.toLowerCase()}`;
+
+    const cached = albumReleaseDateCache[key];
+    if (cached && cached.expires > Date.now()) {
+        return cached.releaseDate || null;
+    }
+
+    if (!albumReleaseDateRequests[key]) {
+        const params = new URLSearchParams({ album: cleanAlbum });
+        if (cleanArtist) params.set('artist', cleanArtist);
+        albumReleaseDateRequests[key] = fetch('/api/album-info?' + params.toString(), { headers: hget() })
+            .then(r => r.ok ? r.json() : null)
+            .then(d => {
+                if (d && 'releaseDate' in d) {
+                    const releaseDate = d.releaseDate || null;
+                    const ttl = releaseDate ? 30 * 86400000 : 86400000;
+                    albumReleaseDateCache[key] = { releaseDate, expires: Date.now() + ttl };
+                    try {
+                        localStorage.setItem('jam_album_release_cache', JSON.stringify(albumReleaseDateCache));
+                    } catch (e) { }
+                    return releaseDate;
+                }
+                return null;
+            })
+            .catch(() => null)
+            .finally(() => { delete albumReleaseDateRequests[key]; });
+    }
+    return albumReleaseDateRequests[key];
+}
+
+async function loadAlbumReleaseDate(album, artist, container) {
+    if (!container || !album) return;
+    const rawDate = await fetchAlbumReleaseDate(album, artist);
+    if (!rawDate || !container.isConnected) return;
+    const formatted = formatAlbumReleaseDate(rawDate);
+    if (!formatted) return;
+    const dateEl = container.querySelector('#playlist-detail-release-date');
+    const sepEl = container.querySelector('.playlist-detail-release-sep');
+    if (dateEl) {
+        dateEl.textContent = formatted;
+        dateEl.style.display = '';
+    }
+    if (sepEl) {
+        sepEl.style.display = '';
+    }
+}
+
 async function loadArtistImage(name, imgEl) {
     imgEl.style.opacity = '0';
     imgEl.style.visibility = 'visible';
@@ -4625,6 +4705,7 @@ function updateExpandedNowPlaying(t) {
 }
 
 function syncPlayPause(playing) {
+    document.body.classList.toggle('is-playing', !!playing);
     if (iconPlay) iconPlay.style.display = playing ? 'none' : 'block';
     if (iconPause) iconPause.style.display = playing ? 'block' : 'none';
     if (expIconPlay) expIconPlay.style.display = playing ? 'none' : 'block';

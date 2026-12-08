@@ -707,8 +707,18 @@ body {
   background-color: var(--accent);
   border-radius: 3px;
   transform-origin: bottom;
-  animation: bounce 2.2s ease infinite alternate;
+  transform: scaleY(0.45);
+  transition: transform 0.2s ease;
+  animation-duration: 2.2s;
+  animation-timing-function: ease;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+  animation-name: none;
   content: '';
+}
+
+body.is-playing .music-bars span {
+  animation-name: bounce;
 }
 
 .music-bars span:nth-of-type(2) {
@@ -1056,7 +1066,8 @@ body {
 .playlist-detail-sub {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
   min-width: 0;
   max-width: 100%;
 }
@@ -1066,8 +1077,15 @@ body {
   flex-shrink: 0;
 }
 
-#playlist-detail:has(#detail-album-cover-img) #playlist-detail-count {
+#playlist-detail:has(#detail-album-cover-img) #playlist-detail-count,
+#playlist-detail:has(#detail-album-cover-img) #playlist-detail-release-date {
   font-size: 20px;
+}
+
+#playlist-detail-release-date {
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .playlist-detail-artist {
