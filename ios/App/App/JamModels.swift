@@ -1,0 +1,248 @@
+import Foundation
+
+// Handles Subsonic JSON fields that may come back as either a single object or an array.
+struct FlexibleArray<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(elements: [Element] = []) {
+        self.elements = elements
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let array = try? container.decode([Element].self) {
+            self.elements = array
+        } else if let single = try? container.decode(Element.self) {
+            self.elements = [single]
+        } else {
+            self.elements = []
+        }
+    }
+}
+
+struct JamTrack: Identifiable, Codable, Hashable {
+    let id: String
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+    let suffix: String
+    var starred: Bool
+    let genre: String
+    let coverArt: String?
+    let streamUrl: String?
+    let customCoverUrl: String?
+
+    var isPreview: Bool {
+        if let stream = streamUrl, !stream.isEmpty { return true }
+        return id.hasPrefix("deezer:") || id.hasPrefix("http://") || id.hasPrefix("https://")
+    }
+
+    var formattedDuration: String {
+        guard duration > 0, duration.isFinite else { return "" }
+        let total = Int(duration.rounded())
+        let mins = total / 60
+        let secs = total % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+
+    init(
+        id: String,
+        title: String,
+        artist: String = "",
+        album: String = "",
+        duration: Double = 0,
+        suffix: String = "flac",
+        starred: Bool = false,
+        genre: String = "",
+        coverArt: String? = nil,
+        streamUrl: String? = nil,
+        customCoverUrl: String? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.artist = artist
+        self.album = album
+        self.duration = duration
+        self.suffix = suffix
+        self.starred = starred
+        self.genre = genre
+        self.coverArt = coverArt
+        self.streamUrl = streamUrl
+        self.customCoverUrl = customCoverUrl
+    }
+}
+
+struct JamPlaylist: Identifiable, Codable, Hashable {
+    let id: String
+    var name: String
+    var songCount: Int
+    let coverArt: String?
+    let isSmart: Bool
+
+    var sfSymbol: String {
+        switch id {
+        case "smart:favorites": return "star.fill"
+        case "smart:wishlist": return "bookmark.fill"
+        case "smart:newest": return "sparkles"
+        case "smart:recent": return "clock.arrow.circlepath"
+        case "smart:charts": return "chart.line.uptrend.xyaxis"
+        case "smart:random": return "dice.fill"
+        default:
+            if id.hasPrefix("smart:genre:") { return "music.note" }
+            return "music.note.list"
+        }
+    }
+
+    var supportsNativeDetail: Bool {
+        !isSmart || id == "smart:favorites" || id == "smart:wishlist" || id == "smart:newest"
+    }
+
+    var showsTrackCount: Bool {
+        !isSmart || id == "smart:favorites" || id == "smart:wishlist"
+    }
+
+    static let smartPlaylists: [JamPlaylist] = [
+        JamPlaylist(id: "smart:favorites", name: "Favorites", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:wishlist", name: "Wishlist", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:newest", name: "Recently Added", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:recent", name: "Recently Played", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:random", name: "Daily Mix 1", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:genre:upbeat", name: "Daily Mix 2", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:genre:chill", name: "Daily Mix 3", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:genre:flow", name: "Daily Mix 4", songCount: 0, coverArt: nil, isSmart: true),
+        JamPlaylist(id: "smart:charts", name: "Hits", songCount: 0, coverArt: nil, isSmart: true),
+    ]
+}
+
+// MARK: - Subsonic Wire DTOs
+
+struct SubsonicEnvelope<Body: Decodable>: Decodable {
+    let subsonicResponse: Body?
+
+    enum CodingKeys: String, CodingKey {
+        case subsonicResponse = "subsonic-response"
+    }
+}
+
+struct SubsonicStatusBody: Decodable {
+    let status: String?
+}
+
+struct SubsonicSongDTO: Decodable {
+    let id: String
+    let title: String?
+    let artist: String?
+    let album: String?
+    let duration: Double?
+    let suffix: String?
+    let starred: String?
+    let genre: String?
+    let coverArt: String?
+
+    func toTrack(forceStarred: Bool = false) -> JamTrack {
+        JamTrack(
+            id: id,
+            title: title ?? "",
+            artist: artist ?? "",
+            album: album ?? "",
+            duration: duration ?? 0,
+            suffix: suffix ?? "flac",
+            starred: forceStarred || (starred != nil && !(starred?.isEmpty ?? true)),
+            genre: genre ?? "",
+            coverArt: coverArt ?? id
+        )
+    }
+}
+
+struct SubsonicSearch3Body: Decodable {
+    struct SearchResult3: Decodable {
+        let song: FlexibleArray<SubsonicSongDTO>?
+    }
+    let searchResult3: SearchResult3?
+}
+
+struct SubsonicPlaylistSummaryDTO: Decodable {
+    let id: String
+    let name: String
+    let songCount: Int?
+    let coverArt: String?
+
+    func toPlaylist() -> JamPlaylist {
+        JamPlaylist(
+            id: id,
+            name: name,
+            songCount: songCount ?? 0,
+            coverArt: coverArt,
+            isSmart: false
+        )
+    }
+}
+
+struct SubsonicPlaylistsBody: Decodable {
+    struct PlaylistsWrapper: Decodable {
+        let playlist: FlexibleArray<SubsonicPlaylistSummaryDTO>?
+    }
+    let playlists: PlaylistsWrapper?
+}
+
+struct SubsonicPlaylistDetailBody: Decodable {
+    struct PlaylistDetailDTO: Decodable {
+        let id: String
+        let name: String
+        let coverArt: String?
+        let entry: FlexibleArray<SubsonicSongDTO>?
+    }
+    let playlist: PlaylistDetailDTO?
+}
+
+struct SubsonicStarred2Body: Decodable {
+    struct Starred2Wrapper: Decodable {
+        let song: FlexibleArray<SubsonicSongDTO>?
+    }
+    let starred2: Starred2Wrapper?
+}
+
+struct SubsonicAlbumList2Body: Decodable {
+    struct AlbumSummaryDTO: Decodable {
+        let id: String
+        let name: String?
+    }
+    struct AlbumList2Wrapper: Decodable {
+        let album: FlexibleArray<AlbumSummaryDTO>?
+    }
+    let albumList2: AlbumList2Wrapper?
+}
+
+struct SubsonicAlbumBody: Decodable {
+    struct AlbumDetailDTO: Decodable {
+        let song: FlexibleArray<SubsonicSongDTO>?
+    }
+    let album: AlbumDetailDTO?
+}
+
+struct WishlistItemDTO: Decodable {
+    let id: String
+    let title: String?
+    let artist: String?
+    let album: String?
+    let coverUrl: String?
+    let streamUrl: String?
+    let link: String?
+
+    func toTrack() -> JamTrack {
+        JamTrack(
+            id: id,
+            title: title ?? "",
+            artist: artist ?? "",
+            album: album ?? "",
+            duration: 30,
+            suffix: "mp3",
+            starred: true,
+            genre: "",
+            coverArt: nil,
+            streamUrl: streamUrl ?? link,
+            customCoverUrl: coverUrl
+        )
+    }
+}

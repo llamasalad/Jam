@@ -1,0 +1,141 @@
+import SwiftUI
+import UIKit
+
+struct TrackRowView: View {
+    let track: JamTrack
+    let isActive: Bool
+    let isPlaying: Bool
+    var showRemoveAction: Bool = false
+    let onTap: () -> Void
+    let onAddToQueue: () -> Void
+    let onToggleStar: () -> Void
+    let onGoToArtist: () -> Void
+    let onGoToAlbum: () -> Void
+    var onRemove: (() -> Void)? = nil
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 12) {
+                CachedArtworkView(url: JamAPIClient.shared.coverArtURL(for: track, size: 120)) {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        )
+                }
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(track.title.isEmpty ? "Untitled" : track.title)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(isActive ? Color.accentColor : .primary)
+                            .lineLimit(1)
+
+                        if isActive {
+                            NativeMusicBarsView(isPlaying: isPlaying)
+                        }
+                    }
+
+                    if !track.artist.isEmpty {
+                        Text(track.artist)
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                if !track.formattedDuration.isEmpty {
+                    Text(track.formattedDuration)
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            if !track.isPreview {
+                Button(action: onAddToQueue) {
+                    Label("Queue", systemImage: "text.badge.plus")
+                }
+                .tint(.accentColor)
+            }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: showRemoveAction) {
+            if showRemoveAction, let onRemove {
+                Button(role: .destructive, action: onRemove) {
+                    Label("Remove", systemImage: "trash")
+                }
+            }
+        }
+        .contextMenu {
+            if !track.isPreview {
+                Button(action: onAddToQueue) {
+                    Label("Add to Queue", systemImage: "text.badge.plus")
+                }
+                Button(action: onToggleStar) {
+                    Label(
+                        track.starred ? "Remove from Favorites" : "Add to Favorites",
+                        systemImage: track.starred ? "star.slash" : "star"
+                    )
+                }
+                if !track.artist.isEmpty {
+                    Button(action: onGoToArtist) {
+                        Label("Go to Artist", systemImage: "person.wave.2")
+                    }
+                }
+                if !track.album.isEmpty {
+                    Button(action: onGoToAlbum) {
+                        Label("Go to Album", systemImage: "square.stack")
+                    }
+                }
+            }
+            if showRemoveAction, let onRemove {
+                Divider()
+                Button(role: .destructive, action: onRemove) {
+                    Label("Remove from Playlist", systemImage: "trash")
+                }
+            }
+        }
+    }
+}
+
+struct NativeMusicBarsView: View {
+    let isPlaying: Bool
+    @State private var animate = false
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            bar(height: isPlaying ? (animate ? 12 : 4) : 3, duration: 0.48)
+            bar(height: isPlaying ? (animate ? 5 : 13) : 3, duration: 0.36)
+            bar(height: isPlaying ? (animate ? 10 : 4) : 3, duration: 0.54)
+        }
+        .frame(width: 13, height: 13, alignment: .bottom)
+        .onAppear {
+            if isPlaying { animate = true }
+        }
+        .onChange(of: isPlaying) { _, playing in
+            animate = playing
+        }
+    }
+
+    @ViewBuilder
+    private func bar(height: CGFloat, duration: Double) -> some View {
+        Capsule()
+            .fill(Color.accentColor)
+            .frame(width: 3, height: height)
+            .animation(
+                isPlaying
+                    ? .easeInOut(duration: duration).repeatForever(autoreverses: true)
+                    : .easeOut(duration: 0.2),
+                value: animate
+            )
+            .animation(.easeOut(duration: 0.2), value: isPlaying)
+    }
+}

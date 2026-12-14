@@ -77,6 +77,7 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "updateDetailView", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preloadNext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQuality", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setAuthToken", returnType: CAPPluginReturnPromise),
     ]
 
     struct TrackMetadata {
@@ -869,6 +870,17 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let quality = call.getString("quality") ?? "original"
         Task { @MainActor in
             PlaybackStateManager.shared.currentQuality = quality
+        }
+        call.resolve()
+    }
+
+    @objc func setAuthToken(_ call: CAPPluginCall) {
+        let token = call.getString("token") ?? ""
+        if !token.isEmpty {
+            JamAPIClient.shared.authToken = token
+            Task { @MainActor in
+                await LibraryStore.shared.loadPlaylists()
+            }
         }
         call.resolve()
     }

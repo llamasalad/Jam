@@ -123,6 +123,11 @@ final class PlaybackStateManager {
         !title.isEmpty
     }
 
+    var currentTrackId: String {
+        guard queueIndex >= 0 && queueIndex < queue.count else { return "" }
+        return (queue[queueIndex]["id"] as? String) ?? ""
+    }
+
     private init() {}
 
     func switchWebTab(tabName: String) {
@@ -198,8 +203,12 @@ final class PlaybackStateManager {
     }
 
     func openAlbumDetail() {
-        if !album.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: [album]),
+        openAlbumDetail(named: album)
+    }
+
+    func openAlbumDetail(named albumName: String) {
+        if !albumName.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: [albumName]),
            let json = String(data: data, encoding: .utf8) {
             evaluateJS("""
                 (function(){
@@ -211,8 +220,12 @@ final class PlaybackStateManager {
     }
 
     func openArtistDetail() {
-        if !artist.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: [artist]),
+        openArtistDetail(named: artist)
+    }
+
+    func openArtistDetail(named artistName: String) {
+        if !artistName.isEmpty,
+           let data = try? JSONSerialization.data(withJSONObject: [artistName]),
            let json = String(data: data, encoding: .utf8) {
             evaluateJS("""
                 (function(){
@@ -221,6 +234,87 @@ final class PlaybackStateManager {
                 })()
             """)
         }
+    }
+
+    func fetchAuthTokenFromWebView() async -> String? {
+        guard let webView = webViewController?.webView else { return nil }
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript("localStorage.getItem('music_token') || ''") { result, _ in
+                let token = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                continuation.resume(returning: (token?.isEmpty == false) ? token : nil)
+            }
+        }
+    }
+
+    func playTrack(id: String, queueIds: [String], shuffled: Bool = false) {
+        let payload: [String: Any] = [
+            "id": id,
+            "queueIds": queueIds,
+            "shuffled": shuffled,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("""
+            (function(){
+                var p = \(json);
+                if(typeof window.playNativeTrackList==='function'){
+                    window.playNativeTrackList(p.id, p.queueIds, p.shuffled);
+                }
+            })()
+        """)
+    }
+
+    func playPreviewTracks(_ tracks: [JamTrack], startingAt id: String) {
+        let dicts: [[String: Any]] = tracks.map { t in
+            [
+                "id": t.id,
+                "title": t.title,
+                "artist": t.artist,
+                "album": t.album,
+                "duration": t.duration,
+                "suffix": t.suffix,
+                "coverUrl": t.customCoverUrl ?? "",
+                "streamUrl": t.streamUrl ?? "",
+                "link": t.streamUrl ?? "",
+            ]
+        }
+        let payload: [String: Any] = ["id": id, "tracks": dicts]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("""
+            (function(){
+                var p = \(json);
+                if(typeof window.playNativePreviewList==='function'){
+                    window.playNativePreviewList(p.tracks, p.id);
+                }
+            })()
+        """)
+    }
+
+    func addTrackToQueue(id: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [id]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("""
+            (function(){
+                var args = \(json);
+                if(typeof window.queueNativeTrack==='function')window.queueNativeTrack(args[0]);
+            })()
+        """)
+    }
+
+    func openWebSmartPlaylist(id: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [id]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        evaluateJS("""
+            (function(){
+                var args = \(json);
+                if(typeof window.openSmartPlaylistById==='function')window.openSmartPlaylistById(args[0]);
+            })()
+        """)
+    }
+
+    func refreshWebPlaylists() {
+        evaluateJS("if(typeof window.refreshPlaylistsFromNative==='function')window.refreshPlaylistsFromNative()")
     }
 
     @ObservationIgnored private var lastKnownInset: CGFloat = 0

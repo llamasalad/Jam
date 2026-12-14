@@ -15,6 +15,11 @@
 		CC4EC3081FED79650016851F /* PlaybackStateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC4EC3071FED79650016851F /* PlaybackStateManager.swift */; };
 		DD4EC3081FED79650016851F /* CapacitorWebViewRepresentable.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */; };
 		EE4EC3081FED79650016851F /* LoopedVideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */; };
+		F14EC3081FED79650016851F /* JamModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14EC3071FED79650016851F /* JamModels.swift */; };
+		F24EC3081FED79650016851F /* JamAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24EC3071FED79650016851F /* JamAPIClient.swift */; };
+		F34EC3081FED79650016851F /* LibraryStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F34EC3071FED79650016851F /* LibraryStore.swift */; };
+		F44EC3081FED79650016851F /* TrackRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F44EC3071FED79650016851F /* TrackRowView.swift */; };
+		F54EC3081FED79650016851F /* NativePlaylistsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F54EC3071FED79650016851F /* NativePlaylistsView.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 /* End PBXBuildFile section */
@@ -28,6 +33,11 @@
 		CC4EC3071FED79650016851F /* PlaybackStateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStateManager.swift; sourceTree = "<group>"; };
 		DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorWebViewRepresentable.swift; sourceTree = "<group>"; };
 		EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopedVideoPlayerView.swift; sourceTree = "<group>"; };
+		F14EC3071FED79650016851F /* JamModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JamModels.swift; sourceTree = "<group>"; };
+		F24EC3071FED79650016851F /* JamAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JamAPIClient.swift; sourceTree = "<group>"; };
+		F34EC3071FED79650016851F /* LibraryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryStore.swift; sourceTree = "<group>"; };
+		F44EC3071FED79650016851F /* TrackRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrackRowView.swift; sourceTree = "<group>"; };
+		F54EC3071FED79650016851F /* NativePlaylistsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativePlaylistsView.swift; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
@@ -72,6 +82,11 @@
 				CC4EC3071FED79650016851F /* PlaybackStateManager.swift */,
 				DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */,
 				EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */,
+				F14EC3071FED79650016851F /* JamModels.swift */,
+				F24EC3071FED79650016851F /* JamAPIClient.swift */,
+				F34EC3071FED79650016851F /* LibraryStore.swift */,
+				F44EC3071FED79650016851F /* TrackRowView.swift */,
+				F54EC3071FED79650016851F /* NativePlaylistsView.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3131FED79650016851F /* Info.plist */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
@@ -164,6 +179,11 @@
 				CC4EC3081FED79650016851F /* PlaybackStateManager.swift in Sources */,
 				DD4EC3081FED79650016851F /* CapacitorWebViewRepresentable.swift in Sources */,
 				EE4EC3081FED79650016851F /* LoopedVideoPlayerView.swift in Sources */,
+				F14EC3081FED79650016851F /* JamModels.swift in Sources */,
+				F24EC3081FED79650016851F /* JamAPIClient.swift in Sources */,
+				F34EC3081FED79650016851F /* LibraryStore.swift in Sources */,
+				F44EC3081FED79650016851F /* TrackRowView.swift in Sources */,
+				F54EC3081FED79650016851F /* NativePlaylistsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

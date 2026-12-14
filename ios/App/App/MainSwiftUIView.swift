@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct MainSwiftUIView: View {
     private var state: PlaybackStateManager { .shared }
@@ -6,15 +7,51 @@ struct MainSwiftUIView: View {
     @State private var isSearchActive: Bool = false
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
+    @State private var nativeNavPath = NavigationPath()
+    @State private var showingWebSmartPlaylist: Bool = false
     @FocusState private var isSearchFieldFocused: Bool
     @State private var themeChangePulse: Int = 0
     @State private var qualityChangePulse: Int = 0
     @Namespace private var playerNamespace
 
+    private var showNativePlaylists: Bool {
+        selectedTab == "playlists" && !isSearchActive && !showingWebSmartPlaylist
+    }
+
     var body: some View {
-        NavigationStack {
-            CapacitorWebViewRepresentable()
-                .ignoresSafeArea(edges: [.top, .bottom])
+        NavigationStack(path: $nativeNavPath) {
+            ZStack {
+                CapacitorWebViewRepresentable()
+                    .ignoresSafeArea(edges: [.top, .bottom])
+                    .opacity(showNativePlaylists ? 0 : 1)
+                    .allowsHitTesting(!showNativePlaylists)
+
+                if showNativePlaylists {
+                    NativePlaylistsView(
+                        onSelectPlaylist: { playlist in
+                            nativeNavPath.append(playlist)
+                        },
+                        onOpenWebSmartPlaylist: { playlist in
+                            showingWebSmartPlaylist = true
+                            PlaybackStateManager.shared.openWebSmartPlaylist(id: playlist.id)
+                        }
+                    )
+                    .background(Color(.systemGroupedBackground))
+                }
+            }
+            .navigationDestination(for: JamPlaylist.self) { playlist in
+                NativePlaylistDetailView(
+                    playlist: playlist,
+                    showExpandedPlayer: $showExpandedPlayer,
+                    onNavigateToWebDetail: {
+                        nativeNavPath = NavigationPath()
+                        showingWebSmartPlaylist = false
+                        selectedTab = "library"
+                    }
+                )
+            }
+            .navigationTitle(showNativePlaylists ? "Playlists" : "")
+            .navigationBarTitleDisplayMode(showNativePlaylists ? .large : .inline)
                 .safeAreaInset(edge: .bottom) {
                     if state.hasSong {
                         MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
@@ -41,7 +78,7 @@ struct MainSwiftUIView: View {
                 }
                 .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if state.isInDetailView {
+                    if !showNativePlaylists && state.isInDetailView {
                         Button(action: {
                             PlaybackStateManager.shared.navigateBack()
                         }) {
@@ -52,10 +89,12 @@ struct MainSwiftUIView: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: {
-                        PlaybackStateManager.shared.triggerSort()
-                    }) {
-                        Image(systemName: "rectangle.stack")
+                    if !showNativePlaylists {
+                        Button(action: {
+                            PlaybackStateManager.shared.triggerSort()
+                        }) {
+                            Image(systemName: "rectangle.stack")
+                        }
                     }
                 }
 
@@ -125,6 +164,8 @@ struct MainSwiftUIView: View {
                     } else {
                         Button(action: {
                             withAnimation {
+                                nativeNavPath = NavigationPath()
+                                showingWebSmartPlaylist = false
                                 selectedTab = "library"
                                 PlaybackStateManager.shared.switchWebTab(tabName: "library")
                             }
@@ -136,9 +177,13 @@ struct MainSwiftUIView: View {
 
                         Button(action: {
                             withAnimation {
+                                if selectedTab == "playlists" {
+                                    nativeNavPath = NavigationPath()
+                                }
+                                showingWebSmartPlaylist = false
                                 selectedTab = "playlists"
-                                PlaybackStateManager.shared.switchWebTab(tabName: "playlists")
                             }
+                            Task { await LibraryStore.shared.loadPlaylists() }
                         }) {
                             Image(systemName: "list.triangle")
                                 .frame(width: 44, height: 44)
@@ -149,6 +194,8 @@ struct MainSwiftUIView: View {
 
                         Button(action: {
                             withAnimation {
+                                nativeNavPath = NavigationPath()
+                                showingWebSmartPlaylist = false
                                 isSearchActive = true
                                 selectedTab = "library"
                                 PlaybackStateManager.shared.switchWebTab(tabName: "library")
@@ -170,7 +217,11 @@ struct MainSwiftUIView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
         .onChange(of: state.isInDetailView) { _, isInDetail in
             if isInDetail && state.detailViewType != "playlist" {
+                nativeNavPath = NavigationPath()
+                showingWebSmartPlaylist = false
                 selectedTab = "library"
+            } else if !isInDetail && showingWebSmartPlaylist {
+                showingWebSmartPlaylist = false
             }
         }
         .sheet(isPresented: $showExpandedPlayer) {

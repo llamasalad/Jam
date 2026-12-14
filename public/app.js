@@ -7547,6 +7547,11 @@ if (vertCanvasToggle) {
 
 async function init() {
 
+    const authToken = token || localStorage.getItem(TOKEN_KEY) || '';
+    if (authToken && window.Capacitor?.Plugins?.AudioPlayerPlugin?.setAuthToken) {
+        window.Capacitor.Plugins.AudioPlayerPlugin.setAuthToken({ token: authToken });
+    }
+
     if (navigator.audioSession) {
         try { navigator.audioSession.type = 'playback'; }
         catch (e) { console.error('[AudioSession] Failed to set type:', e); }
@@ -7946,6 +7951,53 @@ window.navigateBack = function () {
     } else if (currentPlaylist) {
         closePlaylistDetail();
     }
+};
+
+window.playNativeTrackList = function (trackId, queueIds, shuffled) {
+    if (!trackId) return;
+    const list = (Array.isArray(queueIds) ? queueIds : [])
+        .map(id => trackMap.get(id))
+        .filter(Boolean);
+    const target = trackMap.get(trackId) || list[0];
+    if (!target) return;
+    let playList = list.length ? list : [target];
+    if (shuffled && playList.length > 1) {
+        const rest = playList.filter(x => x.id !== target.id);
+        for (let i = rest.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [rest[i], rest[j]] = [rest[j], rest[i]];
+        }
+        playList = [target, ...rest];
+    }
+    const prevShuffle = shuffle;
+    if (shuffled) shuffle = false;
+    playTrack(target, playList);
+    if (shuffled) shuffle = prevShuffle;
+};
+
+window.playNativePreviewList = function (rawTracks, startId) {
+    if (!Array.isArray(rawTracks) || !rawTracks.length) return;
+    const target = rawTracks.find(t => t.id === startId) || rawTracks[0];
+    if (!target) return;
+    playTrack(target, rawTracks);
+};
+
+window.queueNativeTrack = function (trackId) {
+    const t = trackMap.get(trackId);
+    if (!t) return;
+    queue.push(t);
+    saveQueueState();
+    renderQueue();
+    if (typeof showToast === 'function') showToast(`Added "${t.title}" to queue`);
+};
+
+window.openSmartPlaylistById = function (playlistId) {
+    const pl = playlists.find(p => p.id === playlistId) || SMART_PLAYLISTS.find(p => p.id === playlistId);
+    if (pl) openPlaylistDetail(pl);
+};
+
+window.refreshPlaylistsFromNative = function () {
+    loadPlaylists();
 };
 
 (async () => { const ok = await checkAuth(); if (ok) init() })();
