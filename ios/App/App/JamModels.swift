@@ -389,6 +389,39 @@ struct ChartResponseDTO: Decodable {
     let data: [ChartTrackDTO]?
 }
 
+struct CanvasMapDTO: Decodable {
+    let tracks: [String: String]?
+    let albums: [String: String]?
+}
+
+struct LyricsPayloadDTO: Decodable {
+    let id: Int?
+    let source: String?
+    let type: String?
+    let lyrics: String?
+    let syncedLyrics: String?
+    let plainLyrics: String?
+    let instrumental: Bool?
+
+    var effectiveSynced: String? {
+        if let s = syncedLyrics, !s.isEmpty { return s }
+        if type == "synced", let l = lyrics, !l.isEmpty { return l }
+        return nil
+    }
+
+    var effectivePlain: String? {
+        if let p = plainLyrics, !p.isEmpty { return p }
+        if type == "plain", let l = lyrics, !l.isEmpty { return l }
+        return nil
+    }
+}
+
+struct CuratedLyricsResponseDTO: Decodable {
+    let exists: Bool?
+    let data: LyricsPayloadDTO?
+    let lrclibId: Int?
+}
+
 struct ChartTrackDTO: Decodable {
     struct ArtistDTO: Decodable {
         let name: String?

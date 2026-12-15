@@ -7,7 +7,6 @@ import Observation
 
 typealias KeyPath<Root, Value> = Swift.KeyPath<Root, Value>
 
-
 struct JamTheme: Identifiable, Hashable {
     let id: String
     let name: String
@@ -102,6 +101,8 @@ struct JamTheme: Identifiable, Hashable {
 final class PlaybackStateManager {
     static let shared = PlaybackStateManager()
 
+    // MARK: - Observable Playback State
+
     var isPlaying: Bool = false
     var currentTime: Double = 0
     var duration: Double = 0
@@ -110,27 +111,23 @@ final class PlaybackStateManager {
     var album: String = ""
     var coverUrl: String = ""
     var canvasUrl: String = ""
-    var canvasDisabled: Bool = false
-    var shuffle: Bool = false
-    var repeatMode: String = "off"  // "off", "all", "one"
+    var canvasDisabled: Bool = UserDefaults.standard.bool(forKey: "jam_native_canvas_disabled") {
+        didSet {
+            UserDefaults.standard.set(canvasDisabled, forKey: "jam_native_canvas_disabled")
+        }
+    }
+    var shuffle: Bool = UserDefaults.standard.bool(forKey: "jam_native_shuffle") {
+        didSet {
+            UserDefaults.standard.set(shuffle, forKey: "jam_native_shuffle")
+        }
+    }
+    var repeatMode: String = UserDefaults.standard.string(forKey: "jam_native_repeat") ?? "off" {
+        didSet {
+            UserDefaults.standard.set(repeatMode, forKey: "jam_native_repeat")
+        }
+    }
     var starred: Bool = false
     var isPreview: Bool = false
-
-    func toggleShuffle() {
-        evaluateJS("if(typeof window.toggleShuffle==='function')window.toggleShuffle()")
-    }
-
-    func cycleRepeat() {
-        evaluateJS("if(typeof window.toggleRepeat==='function')window.toggleRepeat()")
-    }
-
-    func toggleStar() {
-        evaluateJS("if(typeof window.toggleStarCurrent==='function')window.toggleStarCurrent()")
-    }
-
-    func toggleCanvas() {
-        evaluateJS("if(typeof document !== 'undefined' && document.getElementById('exp-adaptive-btn')){document.getElementById('exp-adaptive-btn').click();}")
-    }
 
     var currentTheme: String = UserDefaults.standard.string(forKey: "jam_native_theme") ?? "default" {
         didSet {
@@ -146,10 +143,19 @@ final class PlaybackStateManager {
     var themeAccentColor: Color {
         activeTheme.accent
     }
-    var currentQuality: String = "original"
+
+    var currentQuality: String = UserDefaults.standard.string(forKey: "jam_native_quality") ?? "original" {
+        didSet {
+            UserDefaults.standard.set(currentQuality, forKey: "jam_native_quality")
+        }
+    }
+
     var isInDetailView: Bool = false
     var detailViewTitle: String = ""
     var detailViewType: String = ""
+
+    // MARK: - Lyrics State
+
     var currentLyric: String = ""
     var nextLyric: String = ""
     var fullLyrics: [[String: Any]] = []
@@ -157,11 +163,702 @@ final class PlaybackStateManager {
     var isFetchingLyrics: Bool = false
     var lyricsFetchFailed: Bool = false
 
+    // MARK: - Queue State
+
+    var queue: [[String: Any]] = []
+    var queueIndex: Int = -1
+
+    @ObservationIgnored private var nativeQueue: [JamTrack] = []
+    @ObservationIgnored private var canvasTrackMap: [String: String] = [:]
+    @ObservationIgnored private var canvasAlbumMap: [String: String] = [:]
+    @ObservationIgnored private var isCurrentTrackReady: Bool = false
+    @ObservationIgnored private var retryCount: Int = 0
+    @ObservationIgnored private var lyricsRequestSeq: Int = 0
+    @ObservationIgnored private var lastPreloadKey: String? = nil
+    @ObservationIgnored private var hasRestoredQueue: Bool = false
+    @ObservationIgnored private var preloadRetryTask: Task<Void, Never>? = nil
+
+    @ObservationIgnored weak var webViewController: CAPBridgeViewController?
+    @ObservationIgnored weak var audioPlayerPlugin: CAPPlugin?
+
+    private var engine: NativeAudioEngine { .shared }
+
+    var hasSong: Bool {
+        !title.isEmpty
+    }
+
+    var currentTrack: JamTrack? {
+        guard queueIndex >= 0 && queueIndex < nativeQueue.count else { return nil }
+        return nativeQueue[queueIndex]
+    }
+
+    var currentTrackId: String {
+        if let track = currentTrack { return track.id }
+        guard queueIndex >= 0 && queueIndex < queue.count else { return "" }
+        return (queue[queueIndex]["id"] as? String) ?? ""
+    }
+
+    private init() {
+        wireAudioEngineCallbacks()
+    }
+
+    private func wireAudioEngineCallbacks() {
+        engine.onReady = { [weak self] dur in
+            guard let self else { return }
+            self.isCurrentTrackReady = true
+            self.retryCount = 0
+            if dur > 0 {
+                self.duration = dur
+            }
+            self.schedulePreloadNext()
+        }
+
+        engine.onTimeUpdate = { [weak self] seconds, updateProgress in
+            guard let self else { return }
+            self.updateActiveLyricIndexOnly(seconds)
+            if updateProgress {
+                self.currentTime = seconds
+            }
+        }
+
+        engine.onPlayingChanged = { [weak self] playing in
+            guard let self else { return }
+            if self.isPlaying != playing {
+                self.isPlaying = playing
+            }
+        }
+
+        engine.onTrackAdvancedGaplessly = { [weak self] meta, effectiveDur in
+            guard let self else { return }
+            self.handleGaplessAdvance(meta: meta, effectiveDuration: effectiveDur)
+        }
+
+        engine.onEnded = { [weak self] elapsed, dur in
+            guard let self else { return }
+            self.handleTrackEnded(elapsed: elapsed, duration: dur)
+        }
+
+        engine.onError = { [weak self] _ in
+            guard let self else { return }
+            self.isPlaying = false
+        }
+
+        engine.onNextCommand = { [weak self] in
+            self?.triggerNext()
+        }
+
+        engine.onPreviousCommand = { [weak self] in
+            self?.triggerPrev(force: true)
+        }
+    }
+
+    // MARK: - Playback Initiation
+
+    func playTrack(id: String, queueIds: [String], shuffled: Bool = false) {
+        let store = LibraryStore.shared
+        var lookup: [String: JamTrack] = Dictionary(store.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (_, list) in store.playlistTracks {
+            for t in list where lookup[t.id] == nil {
+                lookup[t.id] = t
+            }
+        }
+
+        let resolvedList = queueIds.compactMap { lookup[$0] }
+        guard let target = lookup[id] ?? resolvedList.first else { return }
+        let baseList = resolvedList.isEmpty ? [target] : resolvedList
+
+        startPlayback(target: target, list: baseList, forceShuffle: shuffled)
+    }
+
+    func playPreviewTracks(_ tracks: [JamTrack], startingAt id: String) {
+        guard let target = tracks.first(where: { $0.id == id }) ?? tracks.first else { return }
+        startPlayback(target: target, list: tracks, forceShuffle: false)
+    }
+
+    private func startPlayback(target: JamTrack, list: [JamTrack], forceShuffle: Bool) {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+
+        if forceShuffle || shuffle {
+            var rest = list.filter { $0.id != target.id }
+            rest.shuffle()
+            nativeQueue = [target] + rest
+            queueIndex = 0
+        } else {
+            nativeQueue = list
+            queueIndex = nativeQueue.firstIndex(where: { $0.id == target.id }) ?? 0
+        }
+
+        syncQueueDictionaries()
+        saveQueueState()
+        loadAndPlayCurrent(autoPlay: true)
+    }
+
+    private func loadAndPlayCurrent(autoPlay: Bool, seekTo: Double? = nil, retryNonce: Int? = nil) {
+        guard let track = currentTrack else { return }
+        guard let streamURL = JamAPIClient.shared.streamURL(for: track, quality: currentQuality, retryNonce: retryNonce) else {
+            return
+        }
+
+        if retryNonce == nil {
+            retryCount = 0
+        }
+        isCurrentTrackReady = false
+        lastPreloadKey = nil
+        preloadRetryTask?.cancel()
+
+        let meta = makePlaybackMeta(for: track)
+        applyMetadataToState(meta, resetTime: seekTo == nil)
+        if let seekTo {
+            currentTime = seekTo
+        }
+
+        engine.loadTrack(url: streamURL, meta: meta, autoPlay: autoPlay, seekTo: seekTo)
+
+        if retryNonce == nil {
+            if !track.isPreview {
+                LibraryStore.shared.recordRecentlyPlayed(trackId: track.id)
+            }
+            Task { [weak self] in
+                await self?.loadLyrics(for: track)
+            }
+        }
+    }
+
+    private func makePlaybackMeta(for track: JamTrack) -> NativeTrackPlaybackMeta {
+        let coverStr = JamAPIClient.shared.coverArtURL(for: track, size: 500)?.absoluteString ?? ""
+        let canvasStr = canvasURLString(for: track) ?? ""
+        let isStarred: Bool
+        if track.isPreview {
+            isStarred = LibraryStore.shared.isWishlisted(id: track.id)
+        } else {
+            isStarred = LibraryStore.shared.tracks.first(where: { $0.id == track.id })?.starred ?? track.starred
+        }
+        return NativeTrackPlaybackMeta(
+            trackId: track.id,
+            title: track.title.isEmpty ? "Untitled" : track.title,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration,
+            coverUrl: coverStr,
+            canvasUrl: canvasStr,
+            suffix: track.suffix,
+            starred: isStarred,
+            isPreview: track.isPreview
+        )
+    }
+
+    private func applyMetadataToState(_ meta: NativeTrackPlaybackMeta, resetTime: Bool) {
+        title = meta.title
+        artist = meta.artist
+        album = meta.album
+        duration = meta.duration
+        coverUrl = meta.coverUrl
+        canvasUrl = meta.canvasUrl
+        starred = meta.starred
+        isPreview = meta.isPreview
+        if resetTime {
+            updateCurrentTime(0)
+        }
+    }
+
+    // MARK: - Transport & Queue Controls
+
+    func togglePlayPause() {
+        engine.togglePlayPause()
+    }
+
+    func triggerNext() {
+        advanceQueue(isAuto: false)
+    }
+
+    func triggerPrev(force: Bool = false) {
+        guard !nativeQueue.isEmpty else { return }
+        if !force && currentTime > 3.0 {
+            currentTime = 0
+            engine.seek(to: 0)
+            return
+        }
+        if repeatMode == "off" && queueIndex <= 0 {
+            currentTime = 0
+            engine.seek(to: 0)
+            return
+        }
+        queueIndex = (queueIndex - 1 + nativeQueue.count) % nativeQueue.count
+        saveQueueState()
+        loadAndPlayCurrent(autoPlay: true)
+    }
+
+    func performSeek(to time: Double) {
+        guard time.isFinite && time >= 0 else { return }
+        currentTime = time
+        updateActiveLyricIndexOnly(time)
+        engine.seek(to: time)
+    }
+
+    func toggleShuffle() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        shuffle.toggle()
+        if shuffle && nativeQueue.count > 1 && queueIndex >= 0 && queueIndex < nativeQueue.count - 1 {
+            let head = Array(nativeQueue[0...queueIndex])
+            var tail = Array(nativeQueue[(queueIndex + 1)...])
+            tail.shuffle()
+            nativeQueue = head + tail
+            syncQueueDictionaries()
+            saveQueueState()
+            schedulePreloadNext(force: true)
+        }
+    }
+
+    func cycleRepeat() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        switch repeatMode {
+        case "off": repeatMode = "all"
+        case "all": repeatMode = "one"
+        default: repeatMode = "off"
+        }
+        schedulePreloadNext(force: true)
+    }
+
+    func toggleCanvas() {
+        canvasDisabled.toggle()
+    }
+
+    func toggleStar() {
+        guard let track = currentTrack else { return }
+        if track.isPreview {
+            let nextVal = !starred
+            starred = nextVal
+            Task {
+                if nextVal {
+                    await LibraryStore.shared.addToWishlist(track)
+                } else {
+                    await LibraryStore.shared.removeFromWishlist(id: track.id)
+                }
+            }
+        } else {
+            let nextVal = !starred
+            starred = nextVal
+            if queueIndex >= 0 && queueIndex < nativeQueue.count {
+                nativeQueue[queueIndex].starred = nextVal
+            }
+            Task {
+                await LibraryStore.shared.toggleStar(for: track, in: "")
+            }
+        }
+    }
+
+    func setTheme(_ theme: String) {
+        currentTheme = theme
+    }
+
+    func setQuality(_ quality: String) {
+        guard currentQuality != quality else { return }
+        currentQuality = quality
+        schedulePreloadNext(force: true)
+    }
+
+    func addTrackToQueue(id: String) {
+        let store = LibraryStore.shared
+        let track = store.tracks.first(where: { $0.id == id })
+            ?? store.playlistTracks.values.lazy.flatMap({ $0 }).first(where: { $0.id == id })
+        guard let track else { return }
+
+        let insertAt = (queueIndex >= 0 && queueIndex < nativeQueue.count) ? queueIndex + 1 : nativeQueue.count
+        nativeQueue.insert(track, at: insertAt)
+        syncQueueDictionaries()
+        saveQueueState()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        schedulePreloadNext(force: true)
+    }
+
+    func playQueueItem(at index: Int) {
+        guard index >= 0 && index < nativeQueue.count else { return }
+        queueIndex = index
+        saveQueueState()
+        loadAndPlayCurrent(autoPlay: true)
+    }
+
+    func moveQueueItem(from source: IndexSet, to destination: Int) {
+        guard let sourceIdx = source.first,
+              sourceIdx >= 0 && sourceIdx < nativeQueue.count else { return }
+        nativeQueue.move(fromOffsets: source, toOffset: destination)
+        let actualDest = sourceIdx < destination ? destination - 1 : destination
+        if queueIndex == sourceIdx {
+            queueIndex = actualDest
+        } else if queueIndex > sourceIdx && queueIndex <= actualDest {
+            queueIndex -= 1
+        } else if queueIndex < sourceIdx && queueIndex >= actualDest {
+            queueIndex += 1
+        }
+        syncQueueDictionaries()
+        saveQueueState()
+        schedulePreloadNext(force: true)
+    }
+
+    func removeQueueItem(at index: Int) {
+        guard index >= 0 && index < nativeQueue.count else { return }
+        let removedCurrent = (index == queueIndex)
+        let wasPlaying = isPlaying
+        nativeQueue.remove(at: index)
+
+        if nativeQueue.isEmpty {
+            queueIndex = -1
+            syncQueueDictionaries()
+            saveQueueState()
+            engine.stopAndClear()
+            title = ""
+            artist = ""
+            album = ""
+            coverUrl = ""
+            canvasUrl = ""
+            duration = 0
+            currentTime = 0
+            clearLyricsState()
+            return
+        }
+
+        if index < queueIndex {
+            queueIndex -= 1
+        } else if removedCurrent {
+            queueIndex = min(queueIndex, nativeQueue.count - 1)
+        }
+
+        syncQueueDictionaries()
+        saveQueueState()
+
+        if removedCurrent {
+            loadAndPlayCurrent(autoPlay: wasPlaying)
+        } else {
+            schedulePreloadNext(force: true)
+        }
+    }
+
+    // MARK: - Auto-Advance, Gapless Transition & Premature-End Retry
+
+    private func handleGaplessAdvance(meta: NativeTrackPlaybackMeta, effectiveDuration: Double) {
+        if let finished = currentTrack, !finished.isPreview {
+            LibraryStore.shared.recordRecentlyPlayed(trackId: finished.id)
+        }
+
+        if repeatMode != "one" && !nativeQueue.isEmpty {
+            queueIndex = (queueIndex + 1) % nativeQueue.count
+        }
+
+        isCurrentTrackReady = true
+        retryCount = 0
+        lastPreloadKey = nil
+
+        let updatedMeta = NativeTrackPlaybackMeta(
+            trackId: meta.trackId,
+            title: meta.title,
+            artist: meta.artist,
+            album: meta.album,
+            duration: effectiveDuration,
+            coverUrl: meta.coverUrl,
+            canvasUrl: meta.canvasUrl,
+            suffix: meta.suffix,
+            starred: meta.starred,
+            isPreview: meta.isPreview
+        )
+        applyMetadataToState(updatedMeta, resetTime: true)
+        isPlaying = true
+        saveQueueState()
+
+        if let nextActive = currentTrack {
+            Task { [weak self] in
+                await self?.loadLyrics(for: nextActive)
+            }
+        }
+        schedulePreloadNext(force: true)
+    }
+
+    private func handleTrackEnded(elapsed: Double, duration: Double) {
+        guard let track = currentTrack else { return }
+        if !track.isPreview && duration > 10 && elapsed < duration * 0.95 && retryCount < 3 {
+            retryCount += 1
+            let nonce = Int(Date().timeIntervalSince1970 * 1000)
+            loadAndPlayCurrent(autoPlay: true, seekTo: elapsed, retryNonce: nonce)
+            return
+        }
+        advanceQueue(isAuto: true)
+    }
+
+    private func advanceQueue(isAuto: Bool) {
+        guard !nativeQueue.isEmpty else { return }
+        if isAuto, let finished = currentTrack {
+            if !finished.isPreview {
+                LibraryStore.shared.recordRecentlyPlayed(trackId: finished.id)
+            }
+            if repeatMode == "one" {
+                loadAndPlayCurrent(autoPlay: true)
+                return
+            }
+            let isLast = queueIndex >= nativeQueue.count - 1
+            if repeatMode == "off" && isLast {
+                isPlaying = false
+                loadAndPlayCurrent(autoPlay: false)
+                return
+            }
+            queueIndex = (queueIndex + 1) % nativeQueue.count
+            saveQueueState()
+            loadAndPlayCurrent(autoPlay: true)
+            return
+        }
+
+        let isLast = queueIndex >= nativeQueue.count - 1
+        if repeatMode == "off" && isLast {
+            return
+        }
+        queueIndex = (queueIndex + 1) % nativeQueue.count
+        saveQueueState()
+        loadAndPlayCurrent(autoPlay: true)
+    }
+
+    // MARK: - Gapless Preloading
+
+    private func nextTrackForPreload() -> JamTrack? {
+        guard !nativeQueue.isEmpty && queueIndex >= 0 && queueIndex < nativeQueue.count else { return nil }
+        if repeatMode == "one" {
+            return nativeQueue[queueIndex]
+        }
+        let isLast = queueIndex >= nativeQueue.count - 1
+        if repeatMode == "off" && isLast {
+            return nil
+        }
+        let nextIdx = (queueIndex + 1) % nativeQueue.count
+        return nativeQueue[nextIdx]
+    }
+
+    func schedulePreloadNext(force: Bool = false) {
+        preloadRetryTask?.cancel()
+        guard let nextTrack = nextTrackForPreload() else {
+            lastPreloadKey = nil
+            engine.clearPreloadedNext()
+            return
+        }
+
+        guard isCurrentTrackReady else {
+            preloadRetryTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard !Task.isCancelled else { return }
+                self?.schedulePreloadNext(force: force)
+            }
+            return
+        }
+
+        guard let nextURL = JamAPIClient.shared.streamURL(for: nextTrack, quality: currentQuality) else {
+            lastPreloadKey = nil
+            engine.clearPreloadedNext()
+            return
+        }
+
+        let key = "\(nextTrack.id)|\(currentQuality)|\(repeatMode)"
+        if !force && key == lastPreloadKey {
+            return
+        }
+        lastPreloadKey = key
+        let meta = makePlaybackMeta(for: nextTrack)
+        engine.preloadNext(url: nextURL, meta: meta)
+    }
+
+    // MARK: - Canvas Map
+
+    func loadCanvasMap() async {
+        guard await LibraryStore.shared.ensureAuthToken() else { return }
+        if let dto = try? await JamAPIClient.shared.fetchCanvasMap() {
+            canvasTrackMap = dto.tracks ?? [:]
+            canvasAlbumMap = dto.albums ?? [:]
+            if let current = currentTrack {
+                canvasUrl = canvasURLString(for: current) ?? ""
+            }
+        }
+    }
+
+    private func canvasMapKey(artist: String, name: String) -> String {
+        func clean(_ s: String) -> String {
+            let lowered = s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            let noDollar = lowered.replacingOccurrences(of: "$", with: "s")
+            return noDollar.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        }
+        return "\(clean(artist)) - \(clean(name))"
+    }
+
+    func canvasURLString(for track: JamTrack) -> String? {
+        let trackKey = canvasMapKey(artist: track.artist, name: track.title)
+        let albumKey = canvasMapKey(artist: track.artist, name: track.album)
+        let r2Key = canvasTrackMap[trackKey] ?? canvasAlbumMap[albumKey]
+        guard let r2Key, !r2Key.isEmpty else { return nil }
+        return JamAPIClient.shared.canvasURL(key: r2Key)?.absoluteString
+    }
+
+    // MARK: - Native Lyrics Pipeline (Curated -> /api/lyrics -> LRC Parser)
+
+    func loadLyrics(for track: JamTrack) async {
+        lyricsRequestSeq += 1
+        let reqSeq = lyricsRequestSeq
+
+        if track.isPreview {
+            clearLyricsState()
+            lyricsFetchFailed = true
+            return
+        }
+
+        isFetchingLyrics = true
+        lyricsFetchFailed = false
+        currentLyric = ""
+        nextLyric = ""
+        fullLyrics = []
+        activeLyricIndex = nil
+
+        let rawTitle = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawArtist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawAlbum = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var resolved: LyricsPayloadDTO? = nil
+
+        if let curated = try? await JamAPIClient.shared.fetchCuratedLyrics(title: rawTitle, artist: rawArtist),
+           curated.exists == true {
+            if let data = curated.data {
+                resolved = data
+            } else if let lrclibId = curated.lrclibId {
+                resolved = try? await JamAPIClient.shared.fetchLyricsSearchById(lrclibId)
+            }
+        }
+
+        if reqSeq != lyricsRequestSeq { return }
+
+        if resolved == nil {
+            if let fetched = try? await JamAPIClient.shared.fetchLyrics(title: rawTitle, artist: rawArtist, album: rawAlbum) {
+                if fetched.effectiveSynced != nil || fetched.effectivePlain != nil || fetched.instrumental == true {
+                    resolved = fetched
+                }
+            }
+        }
+
+        if reqSeq != lyricsRequestSeq { return }
+
+        isFetchingLyrics = false
+
+        guard let payload = resolved else {
+            lyricsFetchFailed = true
+            return
+        }
+
+        if payload.instrumental == true {
+            fullLyrics = []
+            currentLyric = "Instrumental"
+            nextLyric = ""
+            lyricsFetchFailed = false
+            return
+        }
+
+        if let syncedText = payload.effectiveSynced {
+            let parsed = Self.parseLRC(syncedText, totalDuration: track.duration)
+            if !parsed.isEmpty {
+                lyricsFetchFailed = false
+                updateFullLyrics(parsed)
+                return
+            }
+        }
+
+        if let plainText = payload.effectivePlain {
+            let plainLines: [[String: Any]] = plainText
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .map { ["time": -1.0, "text": $0] }
+            fullLyrics = plainLines
+            activeLyricIndex = nil
+            currentLyric = "No synced lyrics available"
+            nextLyric = ""
+            lyricsFetchFailed = plainLines.isEmpty
+            return
+        }
+
+        lyricsFetchFailed = true
+    }
+
+    private func clearLyricsState() {
+        currentLyric = ""
+        nextLyric = ""
+        fullLyrics = []
+        activeLyricIndex = nil
+        isFetchingLyrics = false
+        lyricsFetchFailed = false
+    }
+
+    static func parseLRC(_ lrc: String, totalDuration: Double) -> [[String: Any]] {
+        guard let regex = try? NSRegularExpression(pattern: "\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d+))?\\]") else {
+            return []
+        }
+
+        var entries: [(time: Double, text: String)] = []
+        let lines = lrc.components(separatedBy: .newlines)
+
+        for raw in lines {
+            let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            let nsLine = line as NSString
+            let fullRange = NSRange(location: 0, length: nsLine.length)
+            let matches = regex.matches(in: line, range: fullRange)
+            if matches.isEmpty { continue }
+
+            var times: [Double] = []
+            for m in matches {
+                let minStr = nsLine.substring(with: m.range(at: 1))
+                let secStr = nsLine.substring(with: m.range(at: 2))
+                var frac: Double = 0
+                if m.range(at: 3).location != NSNotFound {
+                    let fracStr = nsLine.substring(with: m.range(at: 3))
+                    frac = Double("0.\(fracStr)") ?? 0
+                }
+                let mins = Double(minStr) ?? 0
+                let secs = Double(secStr) ?? 0
+                times.append(mins * 60.0 + secs + frac)
+            }
+
+            let cleanedText = regex.stringByReplacingMatches(in: line, range: fullRange, withTemplate: "")
+                .trimmingCharacters(in: .whitespaces)
+            let displayText = cleanedText.isEmpty ? "\u{00b7}" : cleanedText
+
+            for t in times {
+                entries.append((t, displayText))
+            }
+        }
+
+        entries.sort { $0.time < $1.time }
+
+        var result: [[String: Any]] = []
+        for i in 0..<entries.count {
+            let cur = entries[i]
+            let endTime: Double
+            if i + 1 < entries.count && entries[i + 1].time > cur.time {
+                endTime = entries[i + 1].time
+            } else if totalDuration > cur.time {
+                endTime = min(cur.time + 5.0, totalDuration)
+            } else {
+                endTime = cur.time + 4.0
+            }
+            result.append([
+                "time": cur.time,
+                "endTime": endTime,
+                "text": cur.text
+            ])
+        }
+        return result
+    }
+
     private func updateActiveLyricIndex(for time: Double) {
         if fullLyrics.isEmpty {
             if activeLyricIndex != nil { activeLyricIndex = nil }
-            currentLyric = ""
-            nextLyric = ""
+            if currentLyric != "Instrumental" {
+                currentLyric = ""
+                nextLyric = ""
+            }
+            return
+        }
+        // Plain lyrics have time == -1; keep them static
+        if let firstTime = fullLyrics.first?["time"] as? Double, firstTime < 0 {
             return
         }
         for index in 0..<fullLyrics.count {
@@ -191,7 +888,7 @@ final class PlaybackStateManager {
 
     private func isActiveLyric(index: Int, currentTime: Double) -> Bool {
         let currentDict = fullLyrics[index]
-        guard let time = currentDict["time"] as? Double else { return false }
+        guard let time = currentDict["time"] as? Double, time >= 0 else { return false }
 
         let nextTime: Double
         if index + 1 < fullLyrics.count,
@@ -206,9 +903,6 @@ final class PlaybackStateManager {
         return currentTime >= time && currentTime < nextTime
     }
 
-    var queue: [[String: Any]] = []
-    var queueIndex: Int = -1
-
     func updateCurrentTime(_ time: Double) {
         self.currentTime = time
         self.updateActiveLyricIndex(for: time)
@@ -219,91 +913,58 @@ final class PlaybackStateManager {
         self.updateActiveLyricIndex(for: self.currentTime)
     }
 
-    @ObservationIgnored weak var webViewController: CAPBridgeViewController?
-    @ObservationIgnored weak var audioPlayerPlugin: CAPPlugin?
+    // MARK: - Queue Mirror & Persistence
 
-    var hasSong: Bool {
-        !title.isEmpty
-    }
-
-    var currentTrackId: String {
-        guard queueIndex >= 0 && queueIndex < queue.count else { return "" }
-        return (queue[queueIndex]["id"] as? String) ?? ""
-    }
-
-    private init() {}
-
-    func switchWebTab(tabName: String) {
-        evaluateJS("if(typeof window.onNativeTabSelected==='function'){window.onNativeTabSelected('\(tabName)')}")
-    }
-
-    func updateSearchQuery(_ query: String) {
-        if let data = try? JSONSerialization.data(withJSONObject: [query]),
-           let json = String(data: data, encoding: .utf8) {
-            evaluateJS("""
-                (function(){
-                    var args = \(json);
-                    var s=document.getElementById('search');
-                    if(s){s.value=args[0];if(typeof applyFilter==='function')applyFilter();}
-                })()
-            """)
+    private func syncQueueDictionaries() {
+        queue = nativeQueue.map { track in
+            [
+                "id": track.id,
+                "title": track.title,
+                "artist": track.artist,
+                "album": track.album,
+                "duration": track.duration,
+                "suffix": track.suffix,
+                "coverUrl": JamAPIClient.shared.coverArtURL(for: track, size: 300)?.absoluteString ?? "",
+            ]
         }
     }
 
-    func clearSearch() {
-        evaluateJS("""
-            (function(){
-                var s=document.getElementById('search');
-                if(s){s.value='';if(typeof applyFilter==='function')applyFilter();}
-            })()
-        """)
+    private var savedQueueFile: URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("JamNativeCache", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("saved_queue.json")
     }
 
-    func triggerSort() {
-        evaluateJS("if(typeof document !== 'undefined' && document.getElementById('sort-btn')){document.getElementById('sort-btn').click();}")
+    private struct SavedQueueBlob: Codable {
+        let tracks: [JamTrack]
+        let queueIndex: Int
     }
 
-    func showWebThemeMenu() {
-        evaluateJS("if(typeof window.toggleThemeMenu==='function') { window.toggleThemeMenu() } else if(typeof window.showThemeMenu==='function') { window.showThemeMenu() }")
+    private func saveQueueState() {
+        let blob = SavedQueueBlob(tracks: nativeQueue, queueIndex: queueIndex)
+        if let data = try? JSONEncoder().encode(blob) {
+            try? data.write(to: savedQueueFile, options: .atomic)
+        }
     }
 
-    func setTheme(_ theme: String) {
-        let js = """
-        (function() {
-            var opt = document.querySelector('.theme-option[data-theme="\(theme)"]') || document.querySelector('.sidebar-theme-option[data-theme="\(theme)"]');
-            if (opt) {
-                opt.click();
-            } else {
-                if (typeof currentTheme !== 'undefined') currentTheme = '\(theme)';
-                localStorage.setItem('music_theme', '\(theme)');
-                if (typeof applyTheme === 'function') applyTheme();
-            }
-        })();
-        """
-        evaluateJS(js)
-        self.currentTheme = theme
+    func restoreSavedQueueIfNeeded() {
+        guard !hasRestoredQueue else { return }
+        hasRestoredQueue = true
+        guard !engine.isCurrentlyPlaying && nativeQueue.isEmpty else { return }
+        guard let data = try? Data(contentsOf: savedQueueFile),
+              let blob = try? JSONDecoder().decode(SavedQueueBlob.self, from: data),
+              !blob.tracks.isEmpty else {
+            return
+        }
+        nativeQueue = blob.tracks
+        queueIndex = min(max(blob.queueIndex, 0), blob.tracks.count - 1)
+        syncQueueDictionaries()
+        loadAndPlayCurrent(autoPlay: false)
     }
 
-    func setQuality(_ quality: String) {
-        let js = """
-        (function() {
-            var opt = document.querySelector('.quality-option[data-quality="\(quality)"]');
-            if (opt) {
-                opt.click();
-            } else {
-                if (typeof currentQuality !== 'undefined') currentQuality = '\(quality)';
-                localStorage.setItem('jam_bitrate', '\(quality)');
-                if (typeof applyQuality === 'function') applyQuality();
-            }
-        })();
-        """
-        evaluateJS(js)
-        self.currentQuality = quality
-    }
-
-    func navigateBack() {
-        evaluateJS("if(typeof window.navigateBack==='function')window.navigateBack()")
-    }
+    // MARK: - Native Navigation Helpers
 
     func openAlbumDetail() {
         guard !album.isEmpty else { return }
@@ -325,228 +986,22 @@ final class PlaybackStateManager {
         pendingNativeRoute = .artist(JamArtistRoute(name: artistName))
     }
 
-    func fetchAuthTokenFromWebView() async -> String? {
-        guard let webView = webViewController?.webView else { return nil }
-        return await withCheckedContinuation { continuation in
-            webView.evaluateJavaScript("localStorage.getItem('music_token') || ''") { result, _ in
-                let token = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                continuation.resume(returning: (token?.isEmpty == false) ? token : nil)
-            }
-        }
-    }
+    // MARK: - Legacy WebView Bridge Compatibility Helpers
 
-    func playTrack(id: String, queueIds: [String], shuffled: Bool = false) {
-        let payload: [String: Any] = [
-            "id": id,
-            "queueIds": queueIds,
-            "shuffled": shuffled,
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let json = String(data: data, encoding: .utf8) else { return }
-        evaluateJS("""
-            (function(){
-                var p = \(json);
-                if(typeof window.playNativeTrackList==='function'){
-                    window.playNativeTrackList(p.id, p.queueIds, p.shuffled);
-                }
-            })()
-        """)
-    }
+    func switchWebTab(tabName: String) {}
+    func updateSearchQuery(_ query: String) {}
+    func clearSearch() {}
+    func triggerSort() {}
+    func showWebThemeMenu() {}
+    func navigateBack() {}
+    func updateMiniPlayerHeight(_ height: CGFloat) {}
+    func reapplyInset() {}
+    func openWebSmartPlaylist(id: String) {}
+    func refreshWebPlaylists() {}
 
-    func playPreviewTracks(_ tracks: [JamTrack], startingAt id: String) {
-        let dicts: [[String: Any]] = tracks.map { t in
-            [
-                "id": t.id,
-                "title": t.title,
-                "artist": t.artist,
-                "album": t.album,
-                "duration": t.duration,
-                "suffix": t.suffix,
-                "coverUrl": t.customCoverUrl ?? "",
-                "streamUrl": t.streamUrl ?? "",
-                "link": t.streamUrl ?? "",
-            ]
-        }
-        let payload: [String: Any] = ["id": id, "tracks": dicts]
-        guard let data = try? JSONSerialization.data(withJSONObject: payload),
-              let json = String(data: data, encoding: .utf8) else { return }
-        evaluateJS("""
-            (function(){
-                var p = \(json);
-                if(typeof window.playNativePreviewList==='function'){
-                    window.playNativePreviewList(p.tracks, p.id);
-                }
-            })()
-        """)
-    }
-
-    func addTrackToQueue(id: String) {
-        guard let data = try? JSONSerialization.data(withJSONObject: [id]),
-              let json = String(data: data, encoding: .utf8) else { return }
-        evaluateJS("""
-            (function(){
-                var args = \(json);
-                if(typeof window.queueNativeTrack==='function')window.queueNativeTrack(args[0]);
-            })()
-        """)
-    }
-
-    func openWebSmartPlaylist(id: String) {
-        guard let data = try? JSONSerialization.data(withJSONObject: [id]),
-              let json = String(data: data, encoding: .utf8) else { return }
-        evaluateJS("""
-            (function(){
-                var args = \(json);
-                if(typeof window.openSmartPlaylistById==='function')window.openSmartPlaylistById(args[0]);
-            })()
-        """)
-    }
-
-    func refreshWebPlaylists() {
-        evaluateJS("if(typeof window.refreshPlaylistsFromNative==='function')window.refreshPlaylistsFromNative()")
-    }
-
-    func fetchRecentlyPlayedIdsFromWebView() async -> [String] {
-        guard let webView = webViewController?.webView else { return [] }
-        let js = "localStorage.getItem('jam_recently_played') || '[]'"
-        return await withCheckedContinuation { continuation in
-            webView.evaluateJavaScript(js) { result, _ in
-                guard let str = result as? String,
-                      let data = str.data(using: .utf8),
-                      let ids = try? JSONDecoder().decode([String].self, from: data) else {
-                    continuation.resume(returning: [])
-                    return
-                }
-                continuation.resume(returning: ids)
-            }
-        }
-    }
-
-    func fetchSmartMixCoversFromWebView() async -> [String: String] {
-        guard let webView = webViewController?.webView else { return [:] }
-        let js = """
-        (function(){
-            var out = {};
-            var map = {
-                'random': 'smart:random',
-                'upbeat': 'smart:genre:upbeat',
-                'chill': 'smart:genre:chill',
-                'flow': 'smart:genre:flow'
-            };
-            var cache = {};
-            try { cache = JSON.parse(localStorage.getItem('jam_artist_image_cache') || '{}'); } catch(e) {}
-            var cards = document.querySelectorAll('#smart-mixes-container .suggested-card[data-mix-id]');
-            cards.forEach(function(card){
-                var key = card.getAttribute('data-mix-id');
-                var plId = map[key];
-                if (!plId) return;
-                var img = card.querySelector('img.suggested-artist-bg');
-                if (!img) return;
-                var src = img.getAttribute('src') || '';
-                if (src && src.indexOf('http') === 0) {
-                    out[plId] = src;
-                    return;
-                }
-                var artist = img.getAttribute('data-artist-name') || '';
-                if (artist) {
-                    if (cache[artist] && cache[artist].url) {
-                        out[plId] = cache[artist].url;
-                    } else {
-                        out[plId] = 'artist:' + artist;
-                    }
-                }
-            });
-            return JSON.stringify(out);
-        })()
-        """
-        return await withCheckedContinuation { continuation in
-            webView.evaluateJavaScript(js) { result, _ in
-                guard let str = result as? String,
-                      let data = str.data(using: .utf8),
-                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
-                    continuation.resume(returning: [:])
-                    return
-                }
-                continuation.resume(returning: dict)
-            }
-        }
-    }
-
-    @ObservationIgnored private var lastKnownInset: CGFloat = 0
-
-    private var insetJS: String {
-        "document.documentElement.style.setProperty('--native-bottom-inset', '\(lastKnownInset)px');"
-    }
-
-    func updateMiniPlayerHeight(_ height: CGFloat) {
-        guard height != lastKnownInset else { return }
-        lastKnownInset = height
-        evaluateJS(insetJS)
-    }
-
-    func reapplyInset() {
-        evaluateJS(insetJS)
-    }
-
-    func togglePlayPause() {
-        if let plugin = audioPlayerPlugin as? AudioPlayerPlugin {
-            plugin.togglePlayPauseNatively()
-        } else {
-            evaluateJS("if(typeof audio!=='undefined'&&audio){audio.paused?audio.play():audio.pause()}")
-        }
-    }
-
-    func triggerNext() {
-        evaluateJS("if(typeof nextTrack==='function')nextTrack()")
-    }
-
-    func triggerPrev() {
-        if currentTime > 3.0 {
-            currentTime = 0
-            performSeek(to: 0)
-        } else {
-            evaluateJS("if(typeof prevTrack==='function')prevTrack(true)")
-        }
-    }
-
-    func performSeek(to time: Double) {
-        if let plugin = audioPlayerPlugin as? AudioPlayerPlugin {
-            plugin.seekNatively(to: time)
-        } else {
-            evaluateJS("if(window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.AudioPlayerPlugin) { window.Capacitor.Plugins.AudioPlayerPlugin.seek({to:\(time)}); } else if(typeof audio!=='undefined'&&audio) { audio.currentTime=\(time); }")
-        }
-    }
-
-    func playQueueItem(at index: Int) {
-        evaluateJS("if(typeof playQueueIndex==='function')playQueueIndex(\(index))")
-    }
-
-    func moveQueueItem(from source: IndexSet, to destination: Int) {
-        queue.move(fromOffsets: source, toOffset: destination)
-        
-        if let sourceIdx = source.first {
-            let actualDest = sourceIdx < destination ? destination - 1 : destination
-            if queueIndex == sourceIdx {
-                queueIndex = actualDest
-            } else if queueIndex > sourceIdx && queueIndex <= actualDest {
-                queueIndex -= 1
-            } else if queueIndex < sourceIdx && queueIndex >= actualDest {
-                queueIndex += 1
-            }
-            evaluateJS("if(typeof window.moveQueueItem==='function')window.moveQueueItem(\(sourceIdx), \(actualDest))")
-        }
-    }
-
-    func removeQueueItem(at index: Int) {
-        guard index >= 0 && index < queue.count else { return }
-        queue.remove(at: index)
-        if index < queueIndex {
-            queueIndex -= 1
-        } else if index == queueIndex && queueIndex >= queue.count {
-            queueIndex = queue.count - 1
-        }
-        evaluateJS("if(typeof window.removeFromQueue==='function')window.removeFromQueue(\(index))")
-    }
+    func fetchAuthTokenFromWebView() async -> String? { nil }
+    func fetchRecentlyPlayedIdsFromWebView() async -> [String] { [] }
+    func fetchSmartMixCoversFromWebView() async -> [String: String] { [:] }
 
     func evaluateJS(_ js: String) {
         webViewController?.webView?.evaluateJavaScript(js, completionHandler: nil)

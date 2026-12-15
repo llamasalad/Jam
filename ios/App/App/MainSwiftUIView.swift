@@ -11,32 +11,33 @@ struct MainSwiftUIView: View {
     @State private var showExpandedPlayer: Bool = false
     @State private var showThemePicker: Bool = false
     @State private var nativeNavPath = NavigationPath()
-    @State private var showingWebSmartPlaylist: Bool = false
     @FocusState private var isSearchFieldFocused: Bool
     @State private var themeChangePulse: Int = 0
     @State private var qualityChangePulse: Int = 0
     @Namespace private var playerNamespace
 
     private var showNativeHome: Bool {
-        store.hasAuthToken && selectedTab == "library" && !isSearchActive && !showingWebSmartPlaylist
+        selectedTab == "library" && !isSearchActive
     }
 
     private var showNativePlaylists: Bool {
-        selectedTab == "playlists" && !isSearchActive && !showingWebSmartPlaylist
-    }
-
-    private var showNativeOverlay: Bool {
-        showNativeHome || showNativePlaylists || isSearchActive
+        selectedTab == "playlists" && !isSearchActive
     }
 
     var body: some View {
+        Group {
+            if !store.hasAuthToken {
+                NativeAuthView()
+            } else {
+                mainAppView
+            }
+        }
+        .preferredColorScheme(state.activeTheme.isLight ? .light : .dark)
+    }
+
+    private var mainAppView: some View {
         NavigationStack(path: $nativeNavPath) {
             ZStack {
-                CapacitorWebViewRepresentable()
-                    .ignoresSafeArea(edges: [.top, .bottom])
-                    .opacity(showNativeOverlay ? 0 : 1)
-                    .allowsHitTesting(!showNativeOverlay)
-
                 if showNativeHome {
                     NativeHomeView(
                         browseMode: browseMode,
@@ -52,8 +53,7 @@ struct MainSwiftUIView: View {
                             nativeNavPath.append(JamNativeRoute.playlist(playlist))
                         },
                         onOpenWebSmartPlaylist: { playlist in
-                            showingWebSmartPlaylist = true
-                            PlaybackStateManager.shared.openWebSmartPlaylist(id: playlist.id)
+                            nativeNavPath.append(JamNativeRoute.playlist(playlist))
                         }
                     )
                     .background(Color(.systemBackground))
@@ -98,16 +98,6 @@ struct MainSwiftUIView: View {
             .navigationBarTitleDisplayMode(.inline)
             .safeAreaPadding(.bottom, state.hasSong ? 76 : 0)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !showNativeOverlay && state.isInDetailView {
-                        Button(action: {
-                            PlaybackStateManager.shared.navigateBack()
-                        }) {
-                            Image(systemName: "chevron.left")
-                        }
-                    }
-                }
-
                 ToolbarItem(placement: .topBarTrailing) {
                     if showNativeHome {
                         Menu {
@@ -118,12 +108,6 @@ struct MainSwiftUIView: View {
                                 }
                             }
                         } label: {
-                            Image(systemName: "rectangle.stack")
-                        }
-                    } else if !showNativeOverlay {
-                        Button(action: {
-                            PlaybackStateManager.shared.triggerSort()
-                        }) {
                             Image(systemName: "rectangle.stack")
                         }
                     }
@@ -155,6 +139,16 @@ struct MainSwiftUIView: View {
                                 }
                             }
                         }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            nativeNavPath = NavigationPath()
+                            store.signOut()
+                        } label: {
+                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                        }
+                        .tint(.red)
                     } label: {
                         Image(systemName: "gear")
                             .symbolEffect(.bounce, value: qualityChangePulse)
@@ -195,15 +189,7 @@ struct MainSwiftUIView: View {
                                     browseMode = .home
                                 }
                                 nativeNavPath = NavigationPath()
-                                showingWebSmartPlaylist = false
                                 selectedTab = "library"
-                            }
-                            if !store.hasAuthToken {
-                                Task {
-                                    if await store.ensureAuthToken() {
-                                        await store.loadHomeData()
-                                    }
-                                }
                             }
                         }) {
                             Image(systemName: selectedTab == "library" ? "house.fill" : "house")
@@ -216,7 +202,6 @@ struct MainSwiftUIView: View {
                                 if selectedTab == "playlists" {
                                     nativeNavPath = NavigationPath()
                                 }
-                                showingWebSmartPlaylist = false
                                 selectedTab = "playlists"
                             }
                             Task { await LibraryStore.shared.loadPlaylists() }
@@ -231,7 +216,6 @@ struct MainSwiftUIView: View {
                         Button(action: {
                             withAnimation {
                                 nativeNavPath = NavigationPath()
-                                showingWebSmartPlaylist = false
                                 isSearchActive = true
                             }
                             Task { await LibraryStore.shared.loadTracksLibrary() }
@@ -276,30 +260,15 @@ struct MainSwiftUIView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: nativeNavPath.isEmpty)
         .task {
-            if await store.ensureAuthToken() {
-                await store.loadHomeData()
-            } else {
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                if await store.ensureAuthToken() {
-                    await store.loadHomeData()
-                }
-            }
+            await state.loadCanvasMap()
+            await store.loadHomeData()
+            state.restoreSavedQueueIfNeeded()
         }
         .onChange(of: state.pendingNativeRoute) { _, route in
             guard let route else { return }
             state.pendingNativeRoute = nil
             isSearchFieldFocused = false
-            showingWebSmartPlaylist = false
             nativeNavPath.append(route)
-        }
-        .onChange(of: state.isInDetailView) { _, isInDetail in
-            if isInDetail && state.detailViewType != "playlist" {
-                nativeNavPath = NavigationPath()
-                showingWebSmartPlaylist = false
-                selectedTab = "library"
-            } else if !isInDetail && showingWebSmartPlaylist {
-                showingWebSmartPlaylist = false
-            }
         }
         .sheet(isPresented: $showExpandedPlayer) {
             ExpandedPlayerView()
@@ -847,7 +816,9 @@ struct FullLyricsView: View {
                                             .id(index)
                                             .animation(.easeOut(duration: 0.2), value: isActive)
                                             .onTapGesture {
-                                                state.performSeek(to: time)
+                                                if time >= 0 {
+                                                    state.performSeek(to: time)
+                                                }
                                             }
                                             .onAppear {
                                                 visibleTracker.lines.insert(index)

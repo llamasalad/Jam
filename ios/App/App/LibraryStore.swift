@@ -232,6 +232,12 @@ final class LibraryStore {
         }
     }
 
+    func signOut() {
+        JamAPIClient.shared.authToken = ""
+        hasAuthToken = false
+        NativeAudioEngine.shared.stopAndClear()
+    }
+
     func ensureAuthToken() async -> Bool {
         if !JamAPIClient.shared.authToken.isEmpty {
             hasAuthToken = true

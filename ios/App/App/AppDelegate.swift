@@ -114,12 +114,7 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
     private var timeControlStatusObserver: NSKeyValueObservation?
 
     override public func load() {
-        cleanupOrphanedPreloadFiles()
-        setupRemoteCommands()
-        setupAudioSessionObservers()
-        Task { @MainActor in
-            PlaybackStateManager.shared.audioPlayerPlugin = self
-        }
+        // NativeAudioEngine is now the sole owner of AVQueuePlayer, AVAudioSession, and MPRemoteCommandCenter.
     }
 
     private func cleanupOrphanedPreloadFiles() {

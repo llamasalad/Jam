@@ -34,7 +34,9 @@ final class JamAPIClient {
         get { UserDefaults.standard.string(forKey: tokenDefaultsKey) ?? "" }
         set {
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
+            if trimmed.isEmpty {
+                UserDefaults.standard.removeObject(forKey: tokenDefaultsKey)
+            } else {
                 UserDefaults.standard.set(trimmed, forKey: tokenDefaultsKey)
             }
         }
@@ -70,6 +72,60 @@ final class JamAPIClient {
             URLQueryItem(name: "token", value: authToken),
         ]
         return comps?.url
+    }
+
+    func streamURL(for track: JamTrack, quality: String, retryNonce: Int? = nil) -> URL? {
+        if let rawStream = track.streamUrl, !rawStream.isEmpty {
+            return URL(string: rawStream)
+        }
+        if track.id.hasPrefix("http://") || track.id.hasPrefix("https://") {
+            return URL(string: track.id)
+        }
+        if track.id.hasPrefix("deezer:") || authToken.isEmpty {
+            return nil
+        }
+        var comps = URLComponents(string: "\(baseURLString)/api/subsonic/stream")
+        var items = [
+            URLQueryItem(name: "id", value: track.id),
+            URLQueryItem(name: "token", value: authToken),
+        ]
+        let isNumericBitrate = !quality.isEmpty && quality.allSatisfy(\.isNumber)
+        if isNumericBitrate {
+            items.append(URLQueryItem(name: "maxBitRate", value: quality))
+            items.append(URLQueryItem(name: "format", value: "mp3"))
+        } else {
+            items.append(URLQueryItem(name: "raw", value: "true"))
+        }
+        if let retryNonce {
+            items.append(URLQueryItem(name: "_r", value: String(retryNonce)))
+        }
+        comps?.queryItems = items
+        return comps?.url
+    }
+
+    func canvasURL(key: String) -> URL? {
+        guard !key.isEmpty, !authToken.isEmpty else { return nil }
+        var comps = URLComponents(string: "\(baseURLString)/api/canvas")
+        comps?.queryItems = [
+            URLQueryItem(name: "key", value: key),
+            URLQueryItem(name: "token", value: authToken),
+        ]
+        return comps?.url
+    }
+
+    func verifyAuthToken(_ candidate: String) async -> Bool {
+        let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: "\(baseURLString)/api/status") else { return false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(trimmed, forHTTPHeaderField: "x-auth-token")
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        guard let (_, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse else {
+            return false
+        }
+        return (200..<300).contains(http.statusCode)
     }
 
     func playlistImageURL(for playlist: JamPlaylist) -> URL? {
@@ -353,5 +409,48 @@ final class JamAPIClient {
         let data = try await send(req)
         let dto = try JSONDecoder().decode(ChartResponseDTO.self, from: data)
         return dto.data ?? []
+    }
+
+    // MARK: - Canvas & Lyrics
+
+    func fetchCanvasMap() async throws -> CanvasMapDTO {
+        let req = try makeRequest(path: "/api/canvas-map")
+        let data = try await send(req)
+        return try JSONDecoder().decode(CanvasMapDTO.self, from: data)
+    }
+
+    func fetchCuratedLyrics(title: String, artist: String) async throws -> CuratedLyricsResponseDTO {
+        let req = try makeRequest(
+            path: "/api/lyrics/curated",
+            queryItems: [
+                URLQueryItem(name: "title", value: title),
+                URLQueryItem(name: "artist", value: artist),
+            ]
+        )
+        let data = try await send(req)
+        return try JSONDecoder().decode(CuratedLyricsResponseDTO.self, from: data)
+    }
+
+    func fetchLyricsSearchById(_ id: Int) async throws -> LyricsPayloadDTO? {
+        let req = try makeRequest(
+            path: "/api/lyrics/search",
+            queryItems: [URLQueryItem(name: "id", value: String(id))]
+        )
+        let data = try await send(req)
+        let items = try JSONDecoder().decode([LyricsPayloadDTO].self, from: data)
+        return items.first(where: { $0.id == id }) ?? items.first
+    }
+
+    func fetchLyrics(title: String, artist: String, album: String) async throws -> LyricsPayloadDTO {
+        let req = try makeRequest(
+            path: "/api/lyrics",
+            queryItems: [
+                URLQueryItem(name: "title", value: title),
+                URLQueryItem(name: "artist", value: artist),
+                URLQueryItem(name: "album", value: album),
+            ]
+        )
+        let data = try await send(req)
+        return try JSONDecoder().decode(LyricsPayloadDTO.self, from: data)
     }
 }
