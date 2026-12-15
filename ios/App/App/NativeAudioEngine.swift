@@ -545,7 +545,8 @@ final class NativeAudioEngine: NSObject {
     private func createPlayerItem(url: URL, suffix: String) -> (AVPlayerItem, AVURLAsset) {
         let urlStr = url.absoluteString
         let isTranscodedMP3 = urlStr.contains("maxBitRate=") || urlStr.contains("format=mp3")
-        let lowerSuffix = isTranscodedMP3 ? "mp3" : suffix.lowercased()
+        let isALAC = urlStr.contains("format=alac")
+        let lowerSuffix = isTranscodedMP3 ? "mp3" : (isALAC ? "m4a" : suffix.lowercased())
 
         var mimeType = "audio/flac"
         if lowerSuffix == "mp3" {

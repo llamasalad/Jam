@@ -94,7 +94,7 @@ final class JamAPIClient {
             items.append(URLQueryItem(name: "maxBitRate", value: quality))
             items.append(URLQueryItem(name: "format", value: "mp3"))
         } else {
-            items.append(URLQueryItem(name: "raw", value: "true"))
+            items.append(URLQueryItem(name: "format", value: "alac"))
         }
         if let retryNonce {
             items.append(URLQueryItem(name: "_r", value: String(retryNonce)))
