@@ -759,6 +759,18 @@ private struct HomeCollectionSlideView: View {
                 .padding(.bottom, 10)
                 .padding(.trailing, trailingInset)
         }
+        .overlay(alignment: .topTrailing) {
+            if playlist.id == "smart:wishlist", store.wishlistCount > 0 {
+                Text("\(store.wishlistCount)")
+                    .font(.system(size: 12, weight: .bold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 6)
+                    .frame(minWidth: 22, minHeight: 22)
+                    .background(Color.red, in: Capsule())
+                    .shadow(color: .black.opacity(0.28), radius: 4, y: 2)
+                    .padding(10)
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

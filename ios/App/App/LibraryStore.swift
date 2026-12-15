@@ -211,7 +211,7 @@ final class LibraryStore {
 
     private let cacheDir: URL
     @ObservationIgnored private var libraryExactIndex: [String: JamTrack] = [:]
-    @ObservationIgnored private var libraryByTitleIndex: [String: [(track: JamTrack, normArtist: String)]] = [:]
+    @ObservationIgnored private var libraryByTitleIndex: [String: [(track: JamTrack, normArtist: String, normAlbum: String)]] = [:]
     private let smartMixGenres: [String: [String]] = [
         "smart:genre:upbeat": ["electro", "dance", "rap"],
         "smart:genre:chill": ["r&b", "dance", "pop"],
@@ -265,6 +265,7 @@ final class LibraryStore {
         await generateAllSmartMixes(force: false)
         await loadRecentlyPlayed()
         await loadRecentlyAdded(force: force)
+        await loadWishlist(force: force)
         if userPlaylists.isEmpty || force {
             await loadPlaylists(force: force)
         }
@@ -448,20 +449,51 @@ final class LibraryStore {
 
     private func rebuildLibraryMatchIndex() {
         var exactLookup: [String: JamTrack] = [:]
-        var byTitle: [String: [(track: JamTrack, normArtist: String)]] = [:]
+        var byTitle: [String: [(track: JamTrack, normArtist: String, normAlbum: String)]] = [:]
         for t in tracks {
             let nt = Self.normalizeMatchString(t.title)
             let na = Self.normalizeMatchString(t.artist)
+            let nalb = Self.normalizeMatchString(t.album)
             let key = "\(nt)|\(na)"
             if !nt.isEmpty, exactLookup[key] == nil {
                 exactLookup[key] = t
             }
             if !nt.isEmpty {
-                byTitle[nt, default: []].append((t, na))
+                byTitle[nt, default: []].append((t, na, nalb))
             }
         }
         libraryExactIndex = exactLookup
         libraryByTitleIndex = byTitle
+    }
+
+    func findWishlistLibraryMatch(title: String?, artist: String?, album: String?) -> JamTrack? {
+        guard !tracks.isEmpty else { return nil }
+        if libraryByTitleIndex.isEmpty {
+            rebuildLibraryMatchIndex()
+        }
+        let dt = Self.normalizeMatchString(title)
+        let da = Self.normalizeMatchString(artist)
+        let dalb = Self.normalizeMatchString(album)
+        guard !dt.isEmpty, !dalb.isEmpty else { return nil }
+        guard let candidates = libraryByTitleIndex[dt] else { return nil }
+
+        let albumMatches = candidates.filter { $0.normAlbum == dalb }
+        guard !albumMatches.isEmpty else { return nil }
+
+        if da.isEmpty {
+            return albumMatches.first?.track
+        }
+        if let exactArtist = albumMatches.first(where: { $0.normArtist == da }) {
+            return exactArtist.track
+        }
+        return albumMatches.first(where: { !$0.normArtist.isEmpty && ($0.normArtist.contains(da) || da.contains($0.normArtist)) })?.track
+    }
+
+    func isInLibraryForWishlist(_ track: JamTrack) -> Bool {
+        if !track.isPreview {
+            return true
+        }
+        return findWishlistLibraryMatch(title: track.title, artist: track.artist, album: track.album) != nil
     }
 
     func findLibraryMatch(title: String?, artist: String?) -> JamTrack? {
@@ -740,6 +772,7 @@ final class LibraryStore {
             }
         }
 
+        await loadWishlist(force: force)
         await preloadUserPlaylistTracks(force: force)
     }
 
@@ -950,6 +983,18 @@ final class LibraryStore {
             }
         } catch {
             updateTrackStarred(trackId: track.id, starred: !nextStarred)
+        }
+    }
+
+    var wishlistCount: Int {
+        playlistTracks["smart:wishlist"]?.count ?? 0
+    }
+
+    func loadWishlist(force: Bool = false) async {
+        if !force && playlistTracks["smart:wishlist"] != nil { return }
+        guard await ensureAuthToken() else { return }
+        if let items = try? await JamAPIClient.shared.fetchWishlist() {
+            playlistTracks["smart:wishlist"] = items
         }
     }
 

@@ -166,8 +166,9 @@ private struct PlaylistRowView: View {
                     .font(.body.weight(.semibold))
                     .lineLimit(1)
 
-                if !playlist.isSmart {
-                    Text("\(playlist.songCount) song\(playlist.songCount == 1 ? "" : "s")")
+                if !playlist.isSmart || playlist.id == "smart:wishlist" {
+                    let count = playlist.id == "smart:wishlist" ? store.wishlistCount : playlist.songCount
+                    Text("\(count) song\(count == 1 ? "" : "s")")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -418,7 +419,9 @@ struct NativePlaylistDetailView: View {
                         isActive: playback.currentTrackId == track.id,
                         isPlaying: playback.isPlaying,
                         showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
-                        showInLibraryBadge: isHitsOrWishlist && store.isInLibrary(track),
+                        showInLibraryBadge: isWishlist
+                            ? store.isInLibraryForWishlist(track)
+                            : (isHitsOrWishlist && store.isInLibrary(track)),
                         currentPlaylistId: playlist.isSmart ? nil : playlist.id,
                         onTap: {
                             playTrack(track)
@@ -559,7 +562,10 @@ struct NativePlaylistDetailView: View {
     private func playTrack(_ track: JamTrack) {
         let list = filteredTracks
         if track.isPreview {
-            if let localMatch = store.findLibraryMatch(title: track.title, artist: track.artist) {
+            let localMatch = isWishlist
+                ? store.findWishlistLibraryMatch(title: track.title, artist: track.artist, album: track.album)
+                : store.findLibraryMatch(title: track.title, artist: track.artist)
+            if let localMatch {
                 playback.playTrack(id: localMatch.id, queueIds: [localMatch.id], shuffled: false)
             } else {
                 playback.playPreviewTracks(list, startingAt: track.id)
@@ -814,7 +820,7 @@ private struct DeezerSearchSheetView: View {
                     List {
                         ForEach(results) { item in
                             let previewTrack = item.toJamTrack()
-                            let localMatch = store.findLibraryMatch(title: item.title, artist: item.artist?.name)
+                            let localMatch = store.findWishlistLibraryMatch(title: item.title, artist: item.artist?.name, album: item.album?.title)
                             let wishlistTrack = localMatch ?? previewTrack
                             let wishlisted = store.isWishlisted(id: wishlistTrack.id) || store.isWishlisted(id: previewTrack.id)
 
