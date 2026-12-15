@@ -2809,10 +2809,12 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
 
         rowHandlers.right = {
             action: () => {
-                queue.splice(qIdx + 1, 0, t);
+                const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
+                queue.splice(insertAt, 0, t);
                 showToast(`Added "${t.title}" to play next`);
                 saveQueueState();
                 renderQueue();
+                schedulePreloadNext();
             },
             icon: SWIPE_ICONS.queue
         };
@@ -3087,10 +3089,12 @@ function openCtxMenu(e, t) {
     const ctxPlayNext = document.getElementById('ctx-play-next');
     if (ctxPlayNext) {
         ctxPlayNext.onclick = () => {
-            queue.splice(qIdx + 1, 0, ...targetTracks);
+            const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
+            queue.splice(insertAt, 0, ...targetTracks);
             showToast(`Playing ${targetTracks.length} track(s) next`);
             saveQueueState();
             renderQueue();
+            schedulePreloadNext();
             closeCtxMenu();
         };
     }
@@ -3098,10 +3102,12 @@ function openCtxMenu(e, t) {
     const ctxAddQueue = document.getElementById('ctx-add-queue');
     if (ctxAddQueue) {
         ctxAddQueue.onclick = () => {
-            queue.splice(qIdx + 1, 0, ...targetTracks);
+            const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
+            queue.splice(insertAt, 0, ...targetTracks);
             showToast(`Added ${targetTracks.length} track(s) to play next`);
             saveQueueState();
             renderQueue();
+            schedulePreloadNext();
             closeCtxMenu();
         };
     }
@@ -3707,10 +3713,12 @@ if (plAddQueueBtn) {
         if (!currentPlaylist || !currentPlaylist.tracks.length) return;
         const list = currentPlaylist.tracks.map(pt => trackMap.get(pt.trackId) || { id: pt.trackId, title: pt.title, artist: pt.artist, album: pt.album, suffix: pt.suffix || 'flac' });
         if (!list.length) return;
-        queue.push(...list);
-        showToast(`Added ${list.length} song(s) to queue`);
+        const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
+        queue.splice(insertAt, 0, ...list);
+        showToast(`Added ${list.length} song(s) to play next`);
         saveQueueState();
         renderQueue();
+        schedulePreloadNext();
     };
 }
 
@@ -7926,6 +7934,7 @@ window.moveQueueItem = function (from, to) {
     else if (qIdx < from && qIdx >= to) qIdx++;
     saveQueueState();
     if (queueOpen) renderQueue();
+    schedulePreloadNext();
 };
 
 function notifyNativePlaybackState() {
@@ -7992,10 +8001,12 @@ window.playNativePreviewList = function (rawTracks, startId) {
 window.queueNativeTrack = function (trackId) {
     const t = trackMap.get(trackId);
     if (!t) return;
-    queue.push(t);
+    const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
+    queue.splice(insertAt, 0, t);
     saveQueueState();
     renderQueue();
-    if (typeof showToast === 'function') showToast(`Added "${t.title}" to queue`);
+    schedulePreloadNext();
+    if (typeof showToast === 'function') showToast(`Added "${t.title}" to play next`);
 };
 
 window.openSmartPlaylistById = function (playlistId) {

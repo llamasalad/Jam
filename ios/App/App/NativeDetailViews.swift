@@ -5,7 +5,6 @@ import UIKit
 
 struct NativeAlbumDetailView: View {
     let route: JamAlbumRoute
-    @Binding var showExpandedPlayer: Bool
     let onNavigate: (JamNativeRoute) -> Void
 
     private var store: LibraryStore { .shared }
@@ -57,14 +56,7 @@ struct NativeAlbumDetailView: View {
         .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
         .ignoresSafeArea(edges: .top)
-        .safeAreaInset(edge: .bottom) {
-            if playback.hasSong {
-                MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
@@ -249,7 +241,6 @@ struct NativeAlbumDetailView: View {
 
 struct NativeArtistDetailView: View {
     let route: JamArtistRoute
-    @Binding var showExpandedPlayer: Bool
     let onNavigate: (JamNativeRoute) -> Void
 
     private var store: LibraryStore { .shared }
@@ -291,14 +282,7 @@ struct NativeArtistDetailView: View {
         .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
         .ignoresSafeArea(edges: .top)
-        .safeAreaInset(edge: .bottom) {
-            if playback.hasSong {
-                MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {

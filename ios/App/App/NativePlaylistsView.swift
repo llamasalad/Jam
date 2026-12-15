@@ -252,7 +252,6 @@ struct SmartMixCoverView: View {
 
 struct NativePlaylistDetailView: View {
     let playlist: JamPlaylist
-    @Binding var showExpandedPlayer: Bool
     let onNavigate: (JamNativeRoute) -> Void
 
     private var store: LibraryStore { .shared }
@@ -325,14 +324,7 @@ struct NativePlaylistDetailView: View {
             tracksSection
         }
         .listStyle(.plain)
-        .safeAreaInset(edge: .bottom) {
-            if playback.hasSong {
-                MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
+        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !livePlaylist.isSmart {

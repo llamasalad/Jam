@@ -124,7 +124,7 @@ struct NativeHomeView: View {
             }
             .padding(.horizontal, 16)
 
-            trackCarousel(tracks: store.suggestedTracks)
+            trackCarousel(tracks: store.suggestedTracks, queueTracks: store.tracks)
         }
     }
 
@@ -279,7 +279,7 @@ struct NativeHomeView: View {
             .buttonStyle(.plain)
             .padding(.horizontal, 16)
 
-            trackCarousel(tracks: Array(store.recentlyAddedTracks.prefix(12)))
+            trackCarousel(tracks: Array(store.recentlyAddedTracks.prefix(12)), queueTracks: store.recentlyAddedTracks)
         }
     }
 
@@ -400,13 +400,14 @@ struct NativeHomeView: View {
 
     // MARK: - Shared Carousel Helpers
 
-    private func trackCarousel(tracks: [JamTrack]) -> some View {
+    private func trackCarousel(tracks: [JamTrack], queueTracks: [JamTrack]? = nil) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 12) {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
                     Button {
+                        let source = queueTracks ?? tracks
                         store.recordRecentlyPlayed(trackId: track.id)
-                        playback.playTrack(id: track.id, queueIds: tracks.map(\.id), shuffled: false)
+                        playback.playTrack(id: track.id, queueIds: source.map(\.id), shuffled: false)
                     } label: {
                         trackCardView(
                             title: track.title,

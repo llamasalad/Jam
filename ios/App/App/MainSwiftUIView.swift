@@ -74,7 +74,6 @@ struct MainSwiftUIView: View {
                 case .playlist(let playlist):
                     NativePlaylistDetailView(
                         playlist: playlist,
-                        showExpandedPlayer: $showExpandedPlayer,
                         onNavigate: { nextRoute in
                             nativeNavPath.append(nextRoute)
                         }
@@ -82,7 +81,6 @@ struct MainSwiftUIView: View {
                 case .album(let albumRoute):
                     NativeAlbumDetailView(
                         route: albumRoute,
-                        showExpandedPlayer: $showExpandedPlayer,
                         onNavigate: { nextRoute in
                             nativeNavPath.append(nextRoute)
                         }
@@ -90,7 +88,6 @@ struct MainSwiftUIView: View {
                 case .artist(let artistRoute):
                     NativeArtistDetailView(
                         route: artistRoute,
-                        showExpandedPlayer: $showExpandedPlayer,
                         onNavigate: { nextRoute in
                             nativeNavPath.append(nextRoute)
                         }
@@ -99,31 +96,8 @@ struct MainSwiftUIView: View {
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-                .safeAreaInset(edge: .bottom) {
-                    if state.hasSong {
-                        MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                            .padding(.horizontal, 12)
-                            .padding(.bottom, 8)
-                            .background(GeometryReader { geo in
-                                Color.clear.preference(key: MiniPlayerHeightPreferenceKey.self, value: geo.size.height)
-                            })
-                            .transition(.move(edge: .bottom).combined(with: .opacity))
-                            .matchedTransitionSource(id: "expandedPlayer", in: playerNamespace)
-                    } else {
-                        Color.clear.frame(height: 0)
-                            .preference(key: MiniPlayerHeightPreferenceKey.self, value: 0)
-                    }
-                }
-                .onPreferenceChange(MiniPlayerHeightPreferenceKey.self) { height in
-                    let bottomSafeArea = (UIApplication.shared.connectedScenes
-                        .compactMap { $0 as? UIWindowScene }
-                        .first?.windows.first { $0.isKeyWindow }?
-                        .safeAreaInsets.bottom) ?? 0
-                    let bottomBarHeight: CGFloat = 120 + bottomSafeArea
-                    let totalInset = height > 0 ? height + bottomBarHeight : bottomBarHeight
-                    PlaybackStateManager.shared.updateMiniPlayerHeight(totalInset)
-                }
-                .toolbar {
+            .safeAreaPadding(.bottom, state.hasSong ? 76 : 0)
+            .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     if !showNativeOverlay && state.isInDetailView {
                         Button(action: {
@@ -273,9 +247,34 @@ struct MainSwiftUIView: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) {
+            if state.hasSong {
+                MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
+                    .matchedTransitionSource(id: "expandedPlayer", in: playerNamespace)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, nativeNavPath.isEmpty ? 64 : 8)
+                    .background(GeometryReader { geo in
+                        Color.clear.preference(key: MiniPlayerHeightPreferenceKey.self, value: geo.size.height)
+                    })
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                Color.clear.frame(height: 0)
+                    .preference(key: MiniPlayerHeightPreferenceKey.self, value: 0)
+            }
+        }
+        .onPreferenceChange(MiniPlayerHeightPreferenceKey.self) { height in
+            let bottomSafeArea = (UIApplication.shared.connectedScenes
+                .compactMap { $0 as? UIWindowScene }
+                .first?.windows.first { $0.isKeyWindow }?
+                .safeAreaInsets.bottom) ?? 0
+            let bottomBarHeight: CGFloat = 120 + bottomSafeArea
+            let totalInset = height > 0 ? height + bottomBarHeight : bottomBarHeight
+            PlaybackStateManager.shared.updateMiniPlayerHeight(totalInset)
+        }
         .ignoresSafeArea(.keyboard)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: nativeNavPath.isEmpty)
         .task {
             if await store.ensureAuthToken() {
                 await store.loadHomeData()
