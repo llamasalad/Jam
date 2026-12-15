@@ -7,6 +7,7 @@ struct TrackRowView: View {
     let isPlaying: Bool
     var showArtwork: Bool = true
     var showArtist: Bool = true
+    var showDuration: Bool = true
     var showGoToArtist: Bool = true
     var showGoToAlbum: Bool = true
     var showRemoveAction: Bool = false
@@ -67,7 +68,7 @@ struct TrackRowView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                if !track.formattedDuration.isEmpty {
+                if showDuration && !track.formattedDuration.isEmpty {
                     Text(track.formattedDuration)
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)

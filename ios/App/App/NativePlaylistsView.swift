@@ -418,6 +418,7 @@ struct NativePlaylistDetailView: View {
                         track: track,
                         isActive: playback.currentTrackId == track.id,
                         isPlaying: playback.isPlaying,
+                        showDuration: !isWishlist,
                         showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
                         showInLibraryBadge: isWishlist
                             ? store.isInLibraryForWishlist(track)
