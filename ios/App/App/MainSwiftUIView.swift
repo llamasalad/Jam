@@ -41,7 +41,7 @@ struct MainSwiftUIView: View {
                             PlaybackStateManager.shared.openWebSmartPlaylist(id: playlist.id)
                         }
                     )
-                    .background(Color(.systemGroupedBackground))
+                    .background(Color(.systemBackground))
                 }
 
                 if isSearchActive {
@@ -115,7 +115,6 @@ struct MainSwiftUIView: View {
                             PlaybackStateManager.shared.navigateBack()
                         }) {
                             Image(systemName: "chevron.left")
-                                .foregroundStyle(state.themeAccentColor)
                         }
                     }
                 }
@@ -126,7 +125,6 @@ struct MainSwiftUIView: View {
                             PlaybackStateManager.shared.triggerSort()
                         }) {
                             Image(systemName: "rectangle.stack")
-                                .foregroundStyle(state.themeAccentColor)
                         }
                     }
                 }
@@ -137,7 +135,6 @@ struct MainSwiftUIView: View {
                         showThemePicker = true
                     }) {
                         Image(systemName: "paintpalette")
-                            .foregroundStyle(state.themeAccentColor)
                             .symbolEffect(.bounce, value: themeChangePulse)
                     }
                 }
@@ -160,7 +157,6 @@ struct MainSwiftUIView: View {
                         }
                     } label: {
                         Image(systemName: "gear")
-                            .foregroundStyle(state.themeAccentColor)
                             .symbolEffect(.bounce, value: qualityChangePulse)
                     }
                 }
@@ -1053,43 +1049,6 @@ struct MiniPlayerHeightPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
-    }
-}
-
-struct NativeTintedBackButtonModifier: ViewModifier {
-    private var state: PlaybackStateManager { .shared }
-    @Environment(\.dismiss) private var dismiss
-
-    func body(content: Content) -> some View {
-        content
-            .navigationBarBackButtonHidden(true)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .foregroundStyle(state.themeAccentColor)
-                    }
-                }
-            }
-    }
-}
-
-extension View {
-    func nativeTintedBackButton() -> some View {
-        modifier(NativeTintedBackButtonModifier())
-    }
-}
-
-extension UINavigationController: UIGestureRecognizerDelegate {
-    override open func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
-    }
-
-    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        return viewControllers.count > 1
     }
 }
 

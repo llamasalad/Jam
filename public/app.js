@@ -1756,6 +1756,13 @@ function restoreScroll() {
 }
 
 function openDetail(type, name, isGoingBack = false) {
+    if (!isGoingBack && (type === 'artist' || type === 'album')) {
+        const plugin = window.Capacitor?.Plugins?.AudioPlayerPlugin;
+        if (plugin && typeof plugin.openNativeDetail === 'function') {
+            plugin.openNativeDetail({ type, name });
+            return;
+        }
+    }
     if (type === 'playlist') {
         const pl = playlists.find(p => p.name === name);
         if (pl) {

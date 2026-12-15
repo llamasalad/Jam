@@ -36,6 +36,13 @@ struct NativeAlbumDetailView: View {
         store.formattedReleaseDate(forAlbum: route.name, artist: hasInteractiveArtist ? artistName : nil)
     }
 
+    private var topSafeAreaInset: CGFloat {
+        (UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.windows.first { $0.isKeyWindow }?
+            .safeAreaInsets.top) ?? 54
+    }
+
     var body: some View {
         List {
             Section {
@@ -48,6 +55,8 @@ struct NativeAlbumDetailView: View {
             tracksSection
         }
         .listStyle(.plain)
+        .contentMargins(.top, 0, for: .scrollContent)
+        .ignoresSafeArea(edges: .top)
         .safeAreaInset(edge: .bottom) {
             if playback.hasSong {
                 MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
@@ -57,7 +66,7 @@ struct NativeAlbumDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .nativeTintedBackButton()
+        .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
             await store.loadTracksLibrary(force: true)
             await store.loadAlbumReleaseDate(album: route.name, artist: hasInteractiveArtist ? artistName : nil)
@@ -91,7 +100,7 @@ struct NativeAlbumDetailView: View {
             .frame(width: 256, height: 256)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .shadow(color: .black.opacity(0.32), radius: 16, y: 8)
-            .padding(.top, 12)
+            .padding(.top, topSafeAreaInset + 52)
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
@@ -253,7 +262,7 @@ struct NativeArtistDetailView: View {
     }
 
     private var allTracks: [JamTrack] {
-        trackGroups.primary + trackGroups.featured
+        trackGroups.featured + trackGroups.primary
     }
 
     private var artistAlbums: [JamAlbumSummary] {
@@ -273,13 +282,14 @@ struct NativeArtistDetailView: View {
                     .listRowBackground(Color.clear)
             }
 
-            primaryTracksSection
-
             if !trackGroups.featured.isEmpty {
                 featuredTracksSection
             }
+
+            primaryTracksSection
         }
         .listStyle(.plain)
+        .contentMargins(.top, 0, for: .scrollContent)
         .ignoresSafeArea(edges: .top)
         .safeAreaInset(edge: .bottom) {
             if playback.hasSong {
@@ -290,7 +300,7 @@ struct NativeArtistDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .nativeTintedBackButton()
+        .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
             await store.loadTracksLibrary(force: true)
             _ = await store.loadArtistImage(for: route.name)
@@ -502,7 +512,7 @@ struct NativeArtistDetailView: View {
             }
         } header: {
             Text("Featured On")
-                .font(.caption.weight(.semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
         }
     }

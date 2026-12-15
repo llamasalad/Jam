@@ -76,6 +76,7 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "updateQueue", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setPlaybackState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "updateDetailView", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openNativeDetail", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "preloadNext", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setQuality", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setAuthToken", returnType: CAPPluginReturnPromise),
@@ -1076,9 +1077,33 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
         let title = call.getString("title") ?? ""
         let type = call.getString("type") ?? ""
         Task { @MainActor in
+            if isActive && !title.isEmpty && (type == "artist" || type == "album") {
+                PlaybackStateManager.shared.navigateBack()
+                if type == "artist" {
+                    PlaybackStateManager.shared.openArtistDetail(named: title)
+                } else {
+                    PlaybackStateManager.shared.openAlbumDetail(named: title)
+                }
+                return
+            }
             PlaybackStateManager.shared.detailViewType = type
             PlaybackStateManager.shared.detailViewTitle = title
             PlaybackStateManager.shared.isInDetailView = isActive
+        }
+        call.resolve()
+    }
+
+    @objc func openNativeDetail(_ call: CAPPluginCall) {
+        let type = call.getString("type") ?? ""
+        let name = call.getString("name") ?? ""
+        let artist = call.getString("artist")
+        Task { @MainActor in
+            guard !name.isEmpty else { return }
+            if type == "artist" {
+                PlaybackStateManager.shared.openArtistDetail(named: name)
+            } else if type == "album" {
+                PlaybackStateManager.shared.openAlbumDetail(named: name, artist: artist)
+            }
         }
         call.resolve()
     }

@@ -48,6 +48,7 @@ struct NativePlaylistsView: View {
                             .onTapGesture {
                                 onSelectPlaylist(playlist)
                             }
+                            .listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 Button(role: .destructive) {
                                     playlistToDelete = playlist
@@ -98,6 +99,7 @@ struct NativePlaylistsView: View {
                                 onOpenWebSmartPlaylist(playlist)
                             }
                         }
+                        .listRowBackground(Color.clear)
                 }
             }
 
@@ -109,8 +111,9 @@ struct NativePlaylistsView: View {
                 }
             }
         }
-        .listStyle(.insetGrouped)
-        .scrollContentBackground(.automatic)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemBackground))
         .refreshable {
             await store.loadPlaylists(force: true)
         }
@@ -331,7 +334,6 @@ struct NativePlaylistDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .nativeTintedBackButton()
         .toolbar {
             if !livePlaylist.isSmart {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -350,7 +352,6 @@ struct NativePlaylistDetailView: View {
                         .tint(.red)
                     } label: {
                         Image(systemName: "ellipsis.circle")
-                            .foregroundStyle(playback.themeAccentColor)
                     }
                 }
             }
