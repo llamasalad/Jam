@@ -39,7 +39,7 @@ struct NativeHomeView: View {
     // MARK: - Home Content
 
     private var homeContent: some View {
-        LazyVStack(alignment: .leading, spacing: 24) {
+        LazyVStack(alignment: .leading, spacing: 36) {
             if store.isLoadingTracks && store.tracks.isEmpty {
                 VStack(spacing: 12) {
                     ProgressView()
@@ -74,7 +74,7 @@ struct NativeHomeView: View {
             }
         }
         .padding(.top, 8)
-        .padding(.bottom, 24)
+        .padding(.bottom, 32)
     }
 
     // MARK: - Daily Mixes + Hits Grid
@@ -325,7 +325,7 @@ struct NativeHomeView: View {
             .padding(.horizontal, 16)
         }
         .padding(.top, 8)
-        .padding(.bottom, 24)
+        .padding(.bottom, 32)
     }
 
     // MARK: - Albums Grid Mode
@@ -350,7 +350,7 @@ struct NativeHomeView: View {
             .padding(.horizontal, 16)
         }
         .padding(.top, 8)
-        .padding(.bottom, 24)
+        .padding(.bottom, 32)
     }
 
     // MARK: - Shared Carousel Helpers
@@ -437,7 +437,7 @@ struct NativeHomeView: View {
     }
 }
 
-// MARK: - Spotify-Style Smart Mix Card
+// MARK: - Smart Mix Card
 
 private struct HomeSmartMixCard: View {
     let playlist: JamPlaylist
@@ -477,46 +477,52 @@ private struct HomeSmartMixCard: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if let coverURL = store.smartMixCoverURLs[playlist.id] {
-                SmartMixCoverView(url: coverURL, mixKey: mixKey)
-            } else {
-                baseColor
-                    .overlay(
-                        Image(systemName: playlist.sfSymbol)
-                            .font(.system(size: 36, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.45))
-                    )
-            }
-
-            HStack(alignment: .bottom, spacing: 6) {
-                Text(splitBadge.label)
-                    .font(.system(size: 13, weight: .heavy))
-                    .tracking(-0.3)
-                    .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 4)
-                    .background(badgeAccent)
-                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
-
-                Spacer(minLength: 4)
-
-                if let num = splitBadge.number {
-                    Text(num)
-                        .font(.system(size: 22, weight: .heavy).monospacedDigit())
-                        .tracking(-0.6)
-                        .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(badgeAccent)
-                        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let coverURL = store.smartMixCoverURLs[playlist.id] {
+                    SmartMixCoverView(url: coverURL, mixKey: mixKey)
+                        .clipped()
+                } else {
+                    baseColor
+                        .overlay(
+                            Image(systemName: playlist.sfSymbol)
+                                .font(.system(size: 40, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.45))
+                        )
                 }
             }
-            .padding(8)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 118)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(alignment: .bottomLeading) {
+                if playlist.isDailyMix {
+                    HStack(alignment: .bottom, spacing: 6) {
+                        Text(splitBadge.label)
+                            .font(.system(size: 16, weight: .bold))
+                            .tracking(-0.3)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(.white)
+
+                        Spacer(minLength: 4)
+
+                        if let num = splitBadge.number {
+                            Text(num)
+                                .font(.system(size: 22, weight: .heavy).monospacedDigit())
+                                .tracking(-0.6)
+                                .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(badgeAccent)
+                        }
+                    }
+                    .padding(10)
+                } else {
+                    Text(playlist.name)
+                        .font(.title2.bold())
+                        .foregroundStyle(.white)
+                        .padding(10)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 }
 
