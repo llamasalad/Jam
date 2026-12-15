@@ -616,12 +616,18 @@ private struct HomeCollectionPagerCard: View {
     }
 
     private var visibleDotItems: [JamPlaylist] {
-        let maxDots = 7
+        let maxDots = 5
         guard items.count > maxDots else { return items }
         let currentIdx = items.firstIndex(where: { $0.id == effectiveSelectedId }) ?? 0
         let half = maxDots / 2
         let start = max(0, min(currentIdx - half, items.count - maxDots))
         return Array(items[start..<(start + maxDots)])
+    }
+
+    private var trailingDotInset: CGFloat {
+        let count = visibleDotItems.count
+        guard count > 1 else { return 10 }
+        return CGFloat(count) * 6 + CGFloat(count - 1) * 4 + 18
     }
 
     var body: some View {
@@ -631,7 +637,7 @@ private struct HomeCollectionPagerCard: View {
                 if !items.isEmpty {
                     TabView(selection: $selectedId) {
                         ForEach(items) { playlist in
-                            HomeCollectionSlideView(playlist: playlist)
+                            HomeCollectionSlideView(playlist: playlist, trailingInset: trailingDotInset)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
                                     onNavigate(.playlist(playlist))
@@ -642,9 +648,9 @@ private struct HomeCollectionPagerCard: View {
                     .tabViewStyle(.page(indexDisplayMode: .never))
                 }
             }
-            .overlay(alignment: .bottom) {
+            .overlay(alignment: .bottomTrailing) {
                 if items.count > 1 {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 4) {
                         ForEach(visibleDotItems) { item in
                             let isCurrent = item.id == effectiveSelectedId
                             Circle()
@@ -653,7 +659,8 @@ private struct HomeCollectionPagerCard: View {
                                 .animation(.easeOut(duration: 0.18), value: effectiveSelectedId)
                         }
                     }
-                    .padding(.bottom, 8)
+                    .padding(.trailing, 10)
+                    .padding(.bottom, 18)
                     .allowsHitTesting(false)
                 }
             }
@@ -698,6 +705,7 @@ private struct HomeCollectionPagerCard: View {
 
 private struct HomeCollectionSlideView: View {
     let playlist: JamPlaylist
+    let trailingInset: CGFloat
     private var playback: PlaybackStateManager { .shared }
     private var store: LibraryStore { .shared }
 
@@ -747,8 +755,9 @@ private struct HomeCollectionSlideView: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-                .padding(.horizontal, 10)
-                .padding(.bottom, 22)
+                .padding(.leading, 10)
+                .padding(.bottom, 10)
+                .padding(.trailing, trailingInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
