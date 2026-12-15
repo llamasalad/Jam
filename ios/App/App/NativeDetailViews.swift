@@ -479,6 +479,13 @@ struct NativeArtistDetailView: View {
                     )
                 }
             }
+        } header: {
+            if !trackGroups.featured.isEmpty && !trackGroups.primary.isEmpty {
+                Text("Songs")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 12)
+            }
         }
     }
 

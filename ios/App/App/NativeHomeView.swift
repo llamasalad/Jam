@@ -133,8 +133,10 @@ struct NativeHomeView: View {
     private struct UpcomingQueueItem: Identifiable {
         let index: Int
         let id: String
+        let trackId: String
         let title: String
         let artist: String
+        let album: String
         let coverUrl: URL?
     }
 
@@ -144,17 +146,26 @@ struct NativeHomeView: View {
         let slice = playback.queue[start..<min(start + 12, playback.queue.count)]
         return slice.enumerated().compactMap { offset, dict in
             let idx = start + offset
-            let id = (dict["id"] as? String) ?? "\(idx)"
+            let trackId = (dict["id"] as? String) ?? ""
             let title = (dict["title"] as? String) ?? "Untitled"
             let artist = (dict["artist"] as? String) ?? ""
+            let album = (dict["album"] as? String) ?? ""
             var coverURL: URL? = nil
             if let rawCover = dict["coverUrl"] as? String, !rawCover.isEmpty {
                 coverURL = URL(string: rawCover)
             }
-            if coverURL == nil {
-                coverURL = JamAPIClient.shared.coverArtURL(id: id, size: 300)
+            if coverURL == nil && !trackId.isEmpty {
+                coverURL = JamAPIClient.shared.coverArtURL(id: trackId, size: 300)
             }
-            return UpcomingQueueItem(index: idx, id: "\(idx)-\(id)", title: title, artist: artist, coverUrl: coverURL)
+            return UpcomingQueueItem(
+                index: idx,
+                id: "\(idx)-\(trackId)",
+                trackId: trackId,
+                title: title,
+                artist: artist,
+                album: album,
+                coverUrl: coverURL
+            )
         }
     }
 
@@ -173,6 +184,39 @@ struct NativeHomeView: View {
                             trackCardView(title: item.title, artist: item.artist, coverURL: item.coverUrl)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            if let track = store.tracks.first(where: { $0.id == item.trackId }) {
+                                Button {
+                                    _ = Task { await store.toggleStar(for: track, in: "") }
+                                } label: {
+                                    Label(
+                                        track.starred ? "Remove from Favorites" : "Add to Favorites",
+                                        systemImage: track.starred ? "star.slash" : "star"
+                                    )
+                                }
+                            }
+                            if !item.artist.isEmpty {
+                                Button {
+                                    onNavigate(.artist(JamArtistRoute(name: item.artist)))
+                                } label: {
+                                    Label("Go to Artist", systemImage: "person.wave.2")
+                                }
+                            }
+                            if !item.album.isEmpty {
+                                Button {
+                                    onNavigate(.album(JamAlbumRoute(name: item.album, artist: item.artist)))
+                                } label: {
+                                    Label("Go to Album", systemImage: "square.stack")
+                                }
+                            }
+                            Divider()
+                            Button(role: .destructive) {
+                                playback.removeQueueItem(at: item.index)
+                            } label: {
+                                Label("Remove from Queue", systemImage: "trash")
+                            }
+                            .tint(.red)
+                        }
                     }
                 }
                 .padding(.horizontal, 16)
