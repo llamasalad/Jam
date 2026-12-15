@@ -372,8 +372,18 @@ struct ExpandedPlayerView: View {
             VStack(spacing: 16) {
                 Spacer()
                 AlbumArtView()
+
+                if state.lyricSnippetDisabled {
+                    Color.clear
+                        .frame(height: 100)
+                }
+
                 TrackInfoView()
-                LyricSnippetView()
+
+                if !state.lyricSnippetDisabled {
+                    LyricSnippetView()
+                        .transition(.opacity)
+                }
 
                 PlaybackProgressView()
                     .padding(.horizontal, 24)
@@ -384,6 +394,19 @@ struct ExpandedPlayerView: View {
                     Button(action: { showQueue = true }) {
                         Image(systemName: "list.dash")
                             .imageScale(.large)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button(action: {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                            state.toggleLyricSnippet()
+                        }
+                    }) {
+                        Image(systemName: state.lyricSnippetDisabled ? "quote.bubble" : "quote.bubble.fill")
+                            .imageScale(.large)
+                            .foregroundStyle(state.lyricSnippetDisabled ? .secondary : .primary)
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
@@ -499,6 +522,15 @@ private struct LyricStateKey: Equatable {
     let fetchFailed: Bool
 }
 
+private struct LyricCardButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+            .opacity(configuration.isPressed ? 0.85 : 1.0)
+            .animation(.easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 private struct LyricSnippetView: View {
     private var state: PlaybackStateManager { .shared }
     @State private var showFullLyrics: Bool = false
@@ -510,45 +542,69 @@ private struct LyricSnippetView: View {
     @State private var lyricOffset: CGFloat = 0
 
     var body: some View {
-        Button(action: { showFullLyrics = true }) {
-            VStack(spacing: 10) {
-                if displayedIsFetching {
-                    Image(systemName: "arrow.2.circlepath")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .symbolEffect(.rotate, options: .repeating)
-                } else if displayedFetchFailed {
-                    Text("No lyrics available")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.secondary)
-                } else if displayedCurrentLyric.isEmpty || displayedCurrentLyric == "•" || displayedCurrentLyric == "·" || displayedCurrentLyric == "\u{00b7}" {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .symbolEffect(.bounce, options: .repeating)
-                } else {
-                    Text(displayedCurrentLyric)
-                        .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.primary)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(nil)
-                }
+        Button(action: {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showFullLyrics = true
+        }) {
+            ZStack(alignment: .topTrailing) {
+                VStack(spacing: 8) {
+                    if displayedIsFetching {
+                        Image(systemName: "arrow.2.circlepath")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .symbolEffect(.rotate, options: .repeating)
+                    } else if displayedFetchFailed {
+                        Text("No lyrics available")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    } else if displayedCurrentLyric.isEmpty || displayedCurrentLyric == "•" || displayedCurrentLyric == "·" || displayedCurrentLyric == "\u{00b7}" {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .symbolEffect(.bounce, options: .repeating)
+                    } else {
+                        Text(displayedCurrentLyric)
+                            .font(.system(size: 18, weight: .bold))
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.85)
+                    }
 
-                let isNextBreak = displayedNextLyric.isEmpty || displayedNextLyric == "•" || displayedNextLyric == "·" || displayedNextLyric == "\u{00b7}"
-                Text(isNextBreak ? " " : displayedNextLyric)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(nil)
+                    let isNextBreak = displayedNextLyric.isEmpty || displayedNextLyric == "•" || displayedNextLyric == "·" || displayedNextLyric == "\u{00b7}"
+                    if !displayedFetchFailed && !displayedIsFetching {
+                        Text(isNextBreak ? " " : displayedNextLyric)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .opacity(lyricOpacity)
+                .offset(y: lyricOffset)
+
+                if !displayedFetchFailed {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary.opacity(0.85))
+                        .padding(10)
+                }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 100)
-            .clipped()
-            .opacity(lyricOpacity)
-            .offset(y: lyricOffset)
-            .contentShape(Rectangle())
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.75)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(LyricCardButtonStyle())
+        .accessibilityHint("Opens full lyrics")
         .padding(.horizontal, 24)
         .sheet(isPresented: $showFullLyrics) {
             FullLyricsView()
@@ -643,12 +699,13 @@ struct MarqueeText: View {
     let font: Font
     var alignment: Alignment = .leading
 
+    @State private var measuredText: String = ""
     @State private var textWidth: CGFloat = 0
     @State private var containerWidth: CGFloat = 0
     @State private var offset: CGFloat = 0
 
     private var isOversized: Bool {
-        textWidth > containerWidth && containerWidth > 0
+        measuredText == text && textWidth > containerWidth && containerWidth > 0
     }
 
     var body: some View {
@@ -672,26 +729,53 @@ struct MarqueeText: View {
                         .background(
                             GeometryReader { textGeo in
                                 Color.clear
-                                    .preference(key: TextWidthKey.self, value: textGeo.size.width)
+                                    .preference(
+                                        key: MeasuredTextKey.self,
+                                        value: MeasuredText(text: text, width: textGeo.size.width)
+                                    )
                             }
                         )
                         .frame(width: geo.size.width, alignment: isOversized ? .leading : alignment)
-                        .offset(x: offset)
+                        .offset(x: isOversized ? offset : 0)
+                        .id(text)
+                        .transition(.identity)
+                        .animation(nil, value: isOversized)
+                        .animation(nil, value: text)
                         .clipped()
                 }
             )
             .onPreferenceChange(ContainerWidthKey.self) { newWidth in
                 if containerWidth != newWidth {
-                    containerWidth = newWidth
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        containerWidth = newWidth
+                    }
                 }
             }
-            .onPreferenceChange(TextWidthKey.self) { newWidth in
-                if textWidth != newWidth {
-                    textWidth = newWidth
+            .onPreferenceChange(MeasuredTextKey.self) { measured in
+                if measured.text == text && (measuredText != measured.text || textWidth != measured.width) {
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
+                        measuredText = measured.text
+                        textWidth = measured.width
+                    }
                 }
             }
-            .task(id: "\(text)_\(textWidth)_\(containerWidth)") {
-                offset = 0
+            .onChange(of: text) { _, _ in
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    offset = 0
+                }
+            }
+            .task(id: "\(text)_\(measuredText)_\(textWidth)_\(containerWidth)") {
+                var tx = Transaction()
+                tx.disablesAnimations = true
+                withTransaction(tx) {
+                    offset = 0
+                }
                 guard isOversized else { return }
 
                 let scrollDistance = textWidth - containerWidth
@@ -715,10 +799,18 @@ struct MarqueeText: View {
     }
 }
 
-private struct TextWidthKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+private struct MeasuredText: Equatable {
+    let text: String
+    let width: CGFloat
+}
+
+private struct MeasuredTextKey: PreferenceKey {
+    static var defaultValue = MeasuredText(text: "", width: 0)
+    static func reduce(value: inout MeasuredText, nextValue: () -> MeasuredText) {
+        let next = nextValue()
+        if !next.text.isEmpty {
+            value = next
+        }
     }
 }
 

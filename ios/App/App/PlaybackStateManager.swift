@@ -113,6 +113,11 @@ final class PlaybackStateManager {
             UserDefaults.standard.set(canvasDisabled, forKey: "jam_native_canvas_disabled")
         }
     }
+    var lyricSnippetDisabled: Bool = UserDefaults.standard.bool(forKey: "jam_native_lyric_snippet_disabled") {
+        didSet {
+            UserDefaults.standard.set(lyricSnippetDisabled, forKey: "jam_native_lyric_snippet_disabled")
+        }
+    }
     var shuffle: Bool = UserDefaults.standard.bool(forKey: "jam_native_shuffle") {
         didSet {
             UserDefaults.standard.set(shuffle, forKey: "jam_native_shuffle")
@@ -411,6 +416,10 @@ final class PlaybackStateManager {
 
     func toggleCanvas() {
         canvasDisabled.toggle()
+    }
+
+    func toggleLyricSnippet() {
+        lyricSnippetDisabled.toggle()
     }
 
     func toggleStar() {
