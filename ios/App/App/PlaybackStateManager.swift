@@ -7,6 +7,95 @@ import Observation
 typealias KeyPath<Root, Value> = Swift.KeyPath<Root, Value>
 
 
+struct JamTheme: Identifiable, Hashable {
+    let id: String
+    let name: String
+    let bg: Color
+    let surface: Color
+    let accent: Color
+    let muted: Color
+    let isLight: Bool
+
+    static let all: [JamTheme] = [
+        JamTheme(
+            id: "default",
+            name: "Aurion",
+            bg: Color(red: 13/255, green: 13/255, blue: 15/255),
+            surface: Color(red: 22/255, green: 22/255, blue: 26/255),
+            accent: Color(red: 200/255, green: 168/255, blue: 107/255),
+            muted: Color(red: 122/255, green: 122/255, blue: 142/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "ember-theme",
+            name: "Ember",
+            bg: Color(red: 14/255, green: 12/255, blue: 11/255),
+            surface: Color(red: 24/255, green: 20/255, blue: 18/255),
+            accent: Color(red: 232/255, green: 112/255, blue: 42/255),
+            muted: Color(red: 138/255, green: 112/255, blue: 96/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "glacier-theme",
+            name: "Glacier",
+            bg: Color(red: 10/255, green: 14/255, blue: 16/255),
+            surface: Color(red: 17/255, green: 25/255, blue: 32/255),
+            accent: Color(red: 77/255, green: 184/255, blue: 204/255),
+            muted: Color(red: 96/255, green: 120/255, blue: 136/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "void-theme",
+            name: "Void",
+            bg: Color(red: 8/255, green: 12/255, blue: 9/255),
+            surface: Color(red: 16/255, green: 26/255, blue: 17/255),
+            accent: Color(red: 61/255, green: 220/255, blue: 116/255),
+            muted: Color(red: 80/255, green: 112/255, blue: 96/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "blind-theme",
+            name: "Blind",
+            bg: Color(red: 13/255, green: 13/255, blue: 15/255),
+            surface: Color(red: 24/255, green: 24/255, blue: 28/255),
+            accent: Color(red: 248/255, green: 249/255, blue: 250/255).opacity(0.82),
+            muted: Color(red: 95/255, green: 99/255, blue: 104/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "rosecore-theme",
+            name: "Rosecore",
+            bg: Color(red: 13/255, green: 10/255, blue: 11/255),
+            surface: Color(red: 26/255, green: 16/255, blue: 18/255),
+            accent: Color(red: 196/255, green: 60/255, blue: 92/255),
+            muted: Color(red: 138/255, green: 80/255, blue: 96/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "abyss-theme",
+            name: "Abyss",
+            bg: Color(red: 9/255, green: 9/255, blue: 15/255),
+            surface: Color(red: 16/255, green: 16/255, blue: 30/255),
+            accent: Color(red: 99/255, green: 102/255, blue: 241/255),
+            muted: Color(red: 96/255, green: 96/255, blue: 128/255),
+            isLight: false
+        ),
+        JamTheme(
+            id: "aurielle-theme",
+            name: "Aurielle",
+            bg: Color(red: 248/255, green: 249/255, blue: 250/255),
+            surface: Color.white,
+            accent: Color(red: 200/255, green: 168/255, blue: 107/255),
+            muted: Color(red: 95/255, green: 99/255, blue: 104/255),
+            isLight: true
+        ),
+    ]
+
+    static func named(_ id: String) -> JamTheme {
+        all.first(where: { $0.id == id }) ?? all[0]
+    }
+}
+
 @Observable
 @MainActor
 final class PlaybackStateManager {
@@ -42,7 +131,19 @@ final class PlaybackStateManager {
         evaluateJS("if(typeof document !== 'undefined' && document.getElementById('exp-adaptive-btn')){document.getElementById('exp-adaptive-btn').click();}")
     }
 
-    var currentTheme: String = "default"
+    var currentTheme: String = UserDefaults.standard.string(forKey: "jam_native_theme") ?? "default" {
+        didSet {
+            UserDefaults.standard.set(currentTheme, forKey: "jam_native_theme")
+        }
+    }
+
+    var activeTheme: JamTheme {
+        JamTheme.named(currentTheme)
+    }
+
+    var themeAccentColor: Color {
+        activeTheme.accent
+    }
     var currentQuality: String = "original"
     var isInDetailView: Bool = false
     var detailViewTitle: String = ""
@@ -315,6 +416,56 @@ final class PlaybackStateManager {
 
     func refreshWebPlaylists() {
         evaluateJS("if(typeof window.refreshPlaylistsFromNative==='function')window.refreshPlaylistsFromNative()")
+    }
+
+    func fetchSmartMixCoversFromWebView() async -> [String: String] {
+        guard let webView = webViewController?.webView else { return [:] }
+        let js = """
+        (function(){
+            var out = {};
+            var map = {
+                'random': 'smart:random',
+                'upbeat': 'smart:genre:upbeat',
+                'chill': 'smart:genre:chill',
+                'flow': 'smart:genre:flow'
+            };
+            var cache = {};
+            try { cache = JSON.parse(localStorage.getItem('jam_artist_image_cache') || '{}'); } catch(e) {}
+            var cards = document.querySelectorAll('#smart-mixes-container .suggested-card[data-mix-id]');
+            cards.forEach(function(card){
+                var key = card.getAttribute('data-mix-id');
+                var plId = map[key];
+                if (!plId) return;
+                var img = card.querySelector('img.suggested-artist-bg');
+                if (!img) return;
+                var src = img.getAttribute('src') || '';
+                if (src && src.indexOf('http') === 0) {
+                    out[plId] = src;
+                    return;
+                }
+                var artist = img.getAttribute('data-artist-name') || '';
+                if (artist) {
+                    if (cache[artist] && cache[artist].url) {
+                        out[plId] = cache[artist].url;
+                    } else {
+                        out[plId] = 'artist:' + artist;
+                    }
+                }
+            });
+            return JSON.stringify(out);
+        })()
+        """
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(js) { result, _ in
+                guard let str = result as? String,
+                      let data = str.data(using: .utf8),
+                      let dict = try? JSONSerialization.jsonObject(with: data) as? [String: String] else {
+                    continuation.resume(returning: [:])
+                    return
+                }
+                continuation.resume(returning: dict)
+            }
+        }
     }
 
     @ObservationIgnored private var lastKnownInset: CGFloat = 0

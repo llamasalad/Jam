@@ -13,6 +13,8 @@ struct TrackRowView: View {
     let onGoToAlbum: () -> Void
     var onRemove: (() -> Void)? = nil
 
+    private var playback: PlaybackStateManager { .shared }
+
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
@@ -32,7 +34,7 @@ struct TrackRowView: View {
                     HStack(spacing: 6) {
                         Text(track.title.isEmpty ? "Untitled" : track.title)
                             .font(.body.weight(.medium))
-                            .foregroundStyle(isActive ? Color.accentColor : .primary)
+                            .foregroundStyle(isActive ? playback.themeAccentColor : .primary)
                             .lineLimit(1)
 
                         if isActive {
@@ -64,7 +66,7 @@ struct TrackRowView: View {
                 Button(action: onAddToQueue) {
                     Label("Queue", systemImage: "text.badge.plus")
                 }
-                .tint(.accentColor)
+                .tint(playback.themeAccentColor)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: showRemoveAction) {
@@ -128,7 +130,7 @@ struct NativeMusicBarsView: View {
     @ViewBuilder
     private func bar(height: CGFloat, duration: Double) -> some View {
         Capsule()
-            .fill(Color.accentColor)
+            .fill(PlaybackStateManager.shared.themeAccentColor)
             .frame(width: 3, height: height)
             .animation(
                 isPlaying

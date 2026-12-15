@@ -264,4 +264,57 @@ final class JamAPIClient {
             throw JamAPIError.subsonicFailed
         }
     }
+
+    // MARK: - Artist Image & Deezer Wishlist Search
+
+    func fetchArtistImageURL(name: String) async throws -> URL? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let req = try makeRequest(
+            path: "/api/artist-image",
+            queryItems: [URLQueryItem(name: "name", value: trimmed)]
+        )
+        let data = try await send(req)
+        let dto = try JSONDecoder().decode(ArtistImageResponseDTO.self, from: data)
+        guard let pic = dto.picture, !pic.isEmpty else { return nil }
+        return URL(string: pic)
+    }
+
+    func searchDeezer(query: String, limit: Int = 30) async throws -> [DeezerSearchTrack] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let req = try makeRequest(
+            path: "/api/search/deezer",
+            queryItems: [
+                URLQueryItem(name: "q", value: trimmed),
+                URLQueryItem(name: "limit", value: String(limit)),
+            ]
+        )
+        let data = try await send(req)
+        let dto = try JSONDecoder().decode(DeezerSearchResponseDTO.self, from: data)
+        return dto.data ?? []
+    }
+
+    func addToWishlist(_ track: JamTrack) async throws {
+        var req = try makeRequest(path: "/api/wishlist", method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: Any] = [
+            "id": track.id,
+            "title": track.title,
+            "artist": track.artist,
+            "album": track.album,
+            "coverUrl": track.customCoverUrl ?? "",
+            "streamUrl": track.streamUrl ?? "",
+            "link": track.streamUrl ?? "",
+        ]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        _ = try await send(req)
+    }
+
+    func removeFromWishlist(id: String) async throws {
+        var req = try makeRequest(path: "/api/wishlist", method: "DELETE")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: ["id": id])
+        _ = try await send(req)
+    }
 }

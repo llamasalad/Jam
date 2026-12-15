@@ -7,6 +7,7 @@ struct MainSwiftUIView: View {
     @State private var isSearchActive: Bool = false
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
+    @State private var showThemePicker: Bool = false
     @State private var nativeNavPath = NavigationPath()
     @State private var showingWebSmartPlaylist: Bool = false
     @FocusState private var isSearchFieldFocused: Bool
@@ -50,8 +51,8 @@ struct MainSwiftUIView: View {
                     }
                 )
             }
-            .navigationTitle(showNativePlaylists ? "Playlists" : "")
-            .navigationBarTitleDisplayMode(showNativePlaylists ? .large : .inline)
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
                 .safeAreaInset(edge: .bottom) {
                     if state.hasSong {
                         MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
@@ -83,7 +84,6 @@ struct MainSwiftUIView: View {
                             PlaybackStateManager.shared.navigateBack()
                         }) {
                             Image(systemName: "chevron.left")
-                            .frame(width: 44, height: 44)
                         }
                     }
                 }
@@ -100,8 +100,8 @@ struct MainSwiftUIView: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: {
-                        PlaybackStateManager.shared.showWebThemeMenu()
                         themeChangePulse += 1
+                        showThemePicker = true
                     }) {
                         Image(systemName: "paintpalette")
                             .symbolEffect(.bounce, value: themeChangePulse)
@@ -212,6 +212,7 @@ struct MainSwiftUIView: View {
                 }
             }
         }
+        .tint(state.themeAccentColor)
         .ignoresSafeArea(.keyboard)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
@@ -226,8 +227,15 @@ struct MainSwiftUIView: View {
         }
         .sheet(isPresented: $showExpandedPlayer) {
             ExpandedPlayerView()
+                .tint(state.themeAccentColor)
                 .presentationDragIndicator(.visible)
                 .navigationTransition(.zoom(sourceID: "expandedPlayer", in: playerNamespace))
+        }
+        .sheet(isPresented: $showThemePicker) {
+            ThemePickerSheetView()
+                .tint(state.themeAccentColor)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -366,7 +374,7 @@ struct ExpandedPlayerView: View {
                     Button(action: { state.toggleStar() }) {
                         Image(systemName: state.isPreview ? (state.starred ? "bookmark.fill" : "bookmark") : (state.starred ? "star.fill" : "star"))
                             .imageScale(.large)
-                            .foregroundStyle(state.starred ? (state.isPreview ? Color.accentColor : .yellow) : .primary)
+                            .foregroundStyle(state.starred ? (state.isPreview ? state.themeAccentColor : .yellow) : .primary)
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
@@ -1005,5 +1013,118 @@ struct MiniPlayerHeightPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+struct ThemePickerSheetView: View {
+    private var state: PlaybackStateManager { .shared }
+    @Environment(\.dismiss) private var dismiss
+
+    private let columns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12)
+    ]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 12) {
+                    ForEach(JamTheme.all) { theme in
+                        let isSelected = state.currentTheme == theme.id
+                        Button {
+                            let gen = UIImpactFeedbackGenerator(style: .light)
+                            gen.impactOccurred()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                state.setTheme(theme.id)
+                            }
+                        } label: {
+                            themeCard(theme, isSelected: isSelected)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 24)
+            }
+            .navigationTitle("Theme")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func themeCard(_ theme: JamTheme, isSelected: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(theme.surface)
+                    .frame(height: 30)
+                    .overlay(
+                        HStack(spacing: 6) {
+                            Circle()
+                                .fill(theme.accent)
+                                .frame(width: 14, height: 14)
+                                .overlay(
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 6, weight: .bold))
+                                        .foregroundStyle(theme.bg)
+                                )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Capsule()
+                                    .fill(theme.accent.opacity(0.9))
+                                    .frame(width: 44, height: 4)
+                                Capsule()
+                                    .fill(theme.muted.opacity(0.6))
+                                    .frame(width: 28, height: 3)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 8)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(theme.muted.opacity(theme.isLight ? 0.25 : 0.12), lineWidth: 0.5)
+                    )
+            }
+
+            HStack(spacing: 6) {
+                Text(theme.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.accent)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                if isSelected {
+                    Image(systemName: "checkmark.circle.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(theme.accent)
+                } else {
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 10, height: 10)
+                }
+            }
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(theme.bg)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(
+                    isSelected ? theme.accent : theme.muted.opacity(0.3),
+                    lineWidth: isSelected ? 2 : 1
+                )
+        )
     }
 }

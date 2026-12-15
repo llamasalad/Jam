@@ -102,6 +102,20 @@ struct JamPlaylist: Identifiable, Codable, Hashable {
         !isSmart || id == "smart:favorites" || id == "smart:wishlist"
     }
 
+    var isDailyMix: Bool {
+        id == "smart:random" || id.hasPrefix("smart:genre:")
+    }
+
+    var smartMixKey: String? {
+        switch id {
+        case "smart:random": return "random"
+        case "smart:genre:upbeat": return "upbeat"
+        case "smart:genre:chill": return "chill"
+        case "smart:genre:flow": return "flow"
+        default: return nil
+        }
+    }
+
     static let smartPlaylists: [JamPlaylist] = [
         JamPlaylist(id: "smart:favorites", name: "Favorites", songCount: 0, coverArt: nil, isSmart: true),
         JamPlaylist(id: "smart:wishlist", name: "Wishlist", songCount: 0, coverArt: nil, isSmart: true),
@@ -245,4 +259,68 @@ struct WishlistItemDTO: Decodable {
             customCoverUrl: coverUrl
         )
     }
+}
+
+struct DeezerSearchResponseDTO: Decodable {
+    let data: [DeezerSearchTrack]?
+}
+
+struct DeezerSearchTrack: Identifiable, Decodable, Hashable {
+    struct ArtistDTO: Decodable, Hashable {
+        let name: String?
+    }
+    struct AlbumDTO: Decodable, Hashable {
+        let title: String?
+        let cover: String?
+        let coverMedium: String?
+
+        enum CodingKeys: String, CodingKey {
+            case title
+            case cover
+            case coverMedium = "cover_medium"
+        }
+    }
+
+    let id: Int
+    let title: String?
+    let duration: Double?
+    let preview: String?
+    let artist: ArtistDTO?
+    let album: AlbumDTO?
+
+    var wishlistTrackId: String {
+        if let p = preview, !p.isEmpty { return p }
+        return "deezer:\(id)"
+    }
+
+    var coverURL: URL? {
+        let str = album?.coverMedium ?? album?.cover ?? ""
+        return str.isEmpty ? nil : URL(string: str)
+    }
+
+    var formattedDuration: String {
+        guard let d = duration, d > 0 else { return "" }
+        let total = Int(d.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    func toJamTrack() -> JamTrack {
+        JamTrack(
+            id: wishlistTrackId,
+            title: title ?? "",
+            artist: artist?.name ?? "",
+            album: album?.title ?? "",
+            duration: 30,
+            suffix: "mp3",
+            starred: true,
+            genre: "",
+            coverArt: nil,
+            streamUrl: preview,
+            customCoverUrl: album?.coverMedium ?? album?.cover
+        )
+    }
+}
+
+struct ArtistImageResponseDTO: Decodable {
+    let picture: String?
 }

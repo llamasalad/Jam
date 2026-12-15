@@ -106,6 +106,7 @@ final class LibraryStore {
 
     var userPlaylists: [JamPlaylist] = []
     var smartPlaylists: [JamPlaylist] = JamPlaylist.smartPlaylists
+    var smartMixCoverURLs: [String: URL] = [:]
     var playlistTracks: [String: [JamTrack]] = [:]
     var isLoadingPlaylists: Bool = false
     var loadingPlaylistIds: Set<String> = []
@@ -119,6 +120,7 @@ final class LibraryStore {
         self.cacheDir = base.appendingPathComponent("JamNativeCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
         loadCachedPlaylistsFromDisk()
+        loadCachedSmartMixCoversFromDisk()
     }
 
     // MARK: - Auth Sync
@@ -157,6 +159,30 @@ final class LibraryStore {
             if userPlaylists.isEmpty {
                 errorMessage = error.localizedDescription
             }
+        }
+
+        await loadSmartMixCovers()
+    }
+
+    func loadSmartMixCovers() async {
+        let rawMap = await PlaybackStateManager.shared.fetchSmartMixCoversFromWebView()
+        guard !rawMap.isEmpty else { return }
+
+        var updated = smartMixCoverURLs
+        for (plId, value) in rawMap {
+            if value.hasPrefix("http"), let url = URL(string: value) {
+                updated[plId] = url
+            } else if value.hasPrefix("artist:") {
+                let artistName = String(value.dropFirst("artist:".count))
+                if let url = try? await JamAPIClient.shared.fetchArtistImageURL(name: artistName) {
+                    updated[plId] = url
+                }
+            }
+        }
+
+        if updated != smartMixCoverURLs {
+            smartMixCoverURLs = updated
+            saveSmartMixCoversToDisk(updated)
         }
     }
 
@@ -270,6 +296,37 @@ final class LibraryStore {
         }
     }
 
+    func isWishlisted(id: String) -> Bool {
+        (playlistTracks["smart:wishlist"] ?? []).contains(where: { $0.id == id })
+    }
+
+    func addToWishlist(_ track: JamTrack) async {
+        guard await ensureAuthToken() else { return }
+        var current = playlistTracks["smart:wishlist"] ?? []
+        if !current.contains(where: { $0.id == track.id }) {
+            current.append(track)
+            playlistTracks["smart:wishlist"] = current
+        }
+        do {
+            try await JamAPIClient.shared.addToWishlist(track)
+        } catch {
+            playlistTracks["smart:wishlist"]?.removeAll { $0.id == track.id }
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func removeFromWishlist(id: String) async {
+        guard await ensureAuthToken() else { return }
+        let previous = playlistTracks["smart:wishlist"] ?? []
+        playlistTracks["smart:wishlist"]?.removeAll { $0.id == id }
+        do {
+            try await JamAPIClient.shared.removeFromWishlist(id: id)
+        } catch {
+            playlistTracks["smart:wishlist"] = previous
+            errorMessage = error.localizedDescription
+        }
+    }
+
     // MARK: - Helpers & Disk Cache
 
     private func updatePlaylistSongCount(id: String, count: Int) {
@@ -296,6 +353,10 @@ final class LibraryStore {
         cacheDir.appendingPathComponent("playlists.json")
     }
 
+    private var smartMixCoversCacheFile: URL {
+        cacheDir.appendingPathComponent("smart_mix_covers.json")
+    }
+
     private func loadCachedPlaylistsFromDisk() {
         guard let data = try? Data(contentsOf: playlistsCacheFile),
               let decoded = try? JSONDecoder().decode([JamPlaylist].self, from: data) else {
@@ -307,5 +368,23 @@ final class LibraryStore {
     private func savePlaylistsToDisk(_ playlists: [JamPlaylist]) {
         guard let data = try? JSONEncoder().encode(playlists) else { return }
         try? data.write(to: playlistsCacheFile, options: .atomic)
+    }
+
+    private func loadCachedSmartMixCoversFromDisk() {
+        guard let data = try? Data(contentsOf: smartMixCoversCacheFile),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return
+        }
+        var map: [String: URL] = [:]
+        for (k, v) in decoded {
+            if let url = URL(string: v) { map[k] = url }
+        }
+        self.smartMixCoverURLs = map
+    }
+
+    private func saveSmartMixCoversToDisk(_ covers: [String: URL]) {
+        let raw = covers.mapValues(\.absoluteString)
+        guard let data = try? JSONEncoder().encode(raw) else { return }
+        try? data.write(to: smartMixCoversCacheFile, options: .atomic)
     }
 }

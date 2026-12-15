@@ -24,6 +24,7 @@ struct NativePlaylistsView: View {
                             .padding(.vertical, 16)
                         Spacer()
                     }
+                    .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 } else if store.userPlaylists.isEmpty {
                     VStack(spacing: 8) {
@@ -38,6 +39,7 @@ struct NativePlaylistsView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 16)
+                    .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 } else {
                     ForEach(store.userPlaylists) { playlist in
@@ -78,11 +80,12 @@ struct NativePlaylistsView: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(playback.themeAccentColor)
                     }
                 }
             }
 
-            Section("Smart Playlists") {
+            Section("Library") {
                 ForEach(store.smartPlaylists) { playlist in
                     PlaylistRowView(playlist: playlist)
                         .contentShape(Rectangle())
@@ -155,6 +158,8 @@ struct NativePlaylistsView: View {
 
 private struct PlaylistRowView: View {
     let playlist: JamPlaylist
+    private var playback: PlaybackStateManager { .shared }
+    private var store: LibraryStore { .shared }
 
     var body: some View {
         HStack(spacing: 14) {
@@ -185,13 +190,15 @@ private struct PlaylistRowView: View {
 
     @ViewBuilder
     private var playlistArtwork: some View {
-        if playlist.isSmart {
+        if playlist.isDailyMix, let coverURL = store.smartMixCoverURLs[playlist.id] {
+            SmartMixCoverView(url: coverURL, mixKey: playlist.smartMixKey ?? "random")
+        } else if playlist.isSmart {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color(.secondarySystemFill))
                 .overlay(
                     Image(systemName: playlist.sfSymbol)
                         .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(playback.themeAccentColor)
                 )
         } else {
             CachedArtworkView(url: JamAPIClient.shared.playlistImageURL(for: playlist)) {
@@ -200,9 +207,37 @@ private struct PlaylistRowView: View {
                     .overlay(
                         Image(systemName: "music.note.list")
                             .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(playback.themeAccentColor)
                     )
             }
+        }
+    }
+}
+
+private struct SmartMixCoverView: View {
+    let url: URL
+    let mixKey: String
+
+    private var tintColor: Color {
+        switch mixKey {
+        case "random": return Color(red: 139/255, green: 92/255, blue: 246/255)
+        case "upbeat": return Color(red: 244/255, green: 63/255, blue: 94/255)
+        case "chill": return Color(red: 16/255, green: 185/255, blue: 129/255)
+        case "flow": return Color(red: 14/255, green: 165/255, blue: 233/255)
+        default: return Color(red: 177/255, green: 109/255, blue: 21/255)
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            tintColor
+            CachedArtworkView(url: url) {
+                tintColor
+            }
+            .saturation(0)
+            .contrast(1.2)
+            .brightness(-0.05)
+            .blendMode(.multiply)
         }
     }
 }
@@ -220,9 +255,14 @@ struct NativePlaylistDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var filterText = ""
     @State private var showSearchBar = false
+    @State private var showDeezerSearch = false
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var showDeleteConfirm = false
+
+    private var isWishlist: Bool {
+        playlist.id == "smart:wishlist"
+    }
 
     private var livePlaylist: JamPlaylist {
         store.userPlaylists.first(where: { $0.id == playlist.id }) ?? playlist
@@ -284,6 +324,7 @@ struct NativePlaylistDetailView: View {
                             .padding(.vertical, 32)
                         Spacer()
                     }
+                    .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 } else if filteredTracks.isEmpty {
                     Text(tracks.isEmpty ? "No songs in this playlist" : "No matching songs")
@@ -291,6 +332,7 @@ struct NativePlaylistDetailView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.vertical, 32)
+                        .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
                 } else {
                     ForEach(Array(filteredTracks.enumerated()), id: \.offset) { index, track in
@@ -298,7 +340,7 @@ struct NativePlaylistDetailView: View {
                             track: track,
                             isActive: playback.currentTrackId == track.id,
                             isPlaying: playback.isPlaying,
-                            showRemoveAction: !playlist.isSmart && filterText.isEmpty,
+                            showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
                             onTap: {
                                 playTrack(track)
                             },
@@ -316,9 +358,11 @@ struct NativePlaylistDetailView: View {
                                 onNavigateToWebDetail()
                                 playback.openAlbumDetail(named: track.album)
                             },
-                            onRemove: !playlist.isSmart && filterText.isEmpty ? {
+                            onRemove: isWishlist ? {
+                                Task { await store.removeFromWishlist(id: track.id) }
+                            } : (!playlist.isSmart && filterText.isEmpty ? {
                                 Task { await store.removeTrack(at: index, from: playlist.id) }
-                            } : nil
+                            } : nil)
                         )
                     }
                 }
@@ -378,6 +422,10 @@ struct NativePlaylistDetailView: View {
             }
             Button("Cancel", role: .cancel) {}
         }
+        .sheet(isPresented: $showDeezerSearch) {
+            DeezerSearchSheetView()
+                .tint(playback.themeAccentColor)
+        }
     }
 
     private var headerView: some View {
@@ -405,14 +453,18 @@ struct NativePlaylistDetailView: View {
 
                 HStack(spacing: 14) {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showSearchBar.toggle()
-                            if !showSearchBar { filterText = "" }
+                        if isWishlist {
+                            showDeezerSearch = true
+                        } else {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                showSearchBar.toggle()
+                                if !showSearchBar { filterText = "" }
+                            }
                         }
                     } label: {
                         Image(systemName: "magnifyingglass")
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(playback.themeAccentColor)
                             .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -422,7 +474,7 @@ struct NativePlaylistDetailView: View {
                     } label: {
                         Image(systemName: "shuffle")
                             .font(.title3.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(playback.themeAccentColor)
                             .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -433,7 +485,7 @@ struct NativePlaylistDetailView: View {
                     } label: {
                         Image(systemName: "play.fill")
                             .font(.title2)
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(playback.themeAccentColor)
                             .frame(width: 36, height: 36)
                     }
                     .buttonStyle(.plain)
@@ -453,7 +505,7 @@ struct NativePlaylistDetailView: View {
                 .overlay(
                     Image(systemName: livePlaylist.sfSymbol)
                         .font(.system(size: 56, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(playback.themeAccentColor)
                 )
         } else {
             CachedArtworkView(url: JamAPIClient.shared.playlistImageURL(for: livePlaylist)) {
@@ -462,7 +514,7 @@ struct NativePlaylistDetailView: View {
                     .overlay(
                         Image(systemName: "music.note.list")
                             .font(.system(size: 56, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(playback.themeAccentColor)
                     )
             }
         }
@@ -485,6 +537,187 @@ struct NativePlaylistDetailView: View {
             playback.playPreviewTracks(ordered, startingAt: ordered[0].id)
         } else {
             playback.playTrack(id: first.id, queueIds: list.map(\.id), shuffled: shuffled)
+        }
+    }
+}
+
+// MARK: - Native Deezer Search Sheet (Wishlist)
+
+private struct DeezerSearchSheetView: View {
+    private var store: LibraryStore { .shared }
+    private var playback: PlaybackStateManager { .shared }
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isQueryFocused: Bool
+
+    @State private var query = ""
+    @State private var results: [DeezerSearchTrack] = []
+    @State private var isSearching = false
+    @State private var hasSearched = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+
+                    TextField("Search songs on Deezer...", text: $query)
+                        .focused($isQueryFocused)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .submitLabel(.search)
+                        .onSubmit {
+                            Task { await runSearch() }
+                        }
+
+                    if !query.isEmpty {
+                        Button {
+                            query = ""
+                            results = []
+                            hasSearched = false
+                            errorMessage = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    Button("Search") {
+                        Task { await runSearch() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(playback.themeAccentColor)
+                    .disabled(query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(Color(.secondarySystemBackground))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+
+                if isSearching {
+                    Spacer()
+                    ProgressView("Searching Deezer...")
+                    Spacer()
+                } else if let errorMessage {
+                    Spacer()
+                    Text(errorMessage)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Spacer()
+                } else if results.isEmpty {
+                    Spacer()
+                    Text(hasSearched ? "No results found" : "Enter a song or artist to add to your Wishlist")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                    Spacer()
+                } else {
+                    List {
+                        ForEach(results) { item in
+                            let track = item.toJamTrack()
+                            let wishlisted = store.isWishlisted(id: track.id)
+
+                            HStack(spacing: 12) {
+                                CachedArtworkView(url: item.coverURL) {
+                                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        .fill(Color(.tertiarySystemFill))
+                                        .overlay(
+                                            Image(systemName: "music.note")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                        )
+                                }
+                                .frame(width: 46, height: 46)
+                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(item.title ?? "Untitled")
+                                        .font(.body.weight(.medium))
+                                        .lineLimit(1)
+
+                                    HStack(spacing: 4) {
+                                        Text(item.artist?.name ?? "Unknown")
+                                            .lineLimit(1)
+                                        if let albumTitle = item.album?.title, !albumTitle.isEmpty {
+                                            Text("·")
+                                            Text(albumTitle)
+                                                .lineLimit(1)
+                                        }
+                                        if !item.formattedDuration.isEmpty {
+                                            Text("·")
+                                            Text(item.formattedDuration)
+                                        }
+                                    }
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    playback.playPreviewTracks([track], startingAt: track.id)
+                                }
+
+                                Button {
+                                    Task {
+                                        if wishlisted {
+                                            await store.removeFromWishlist(id: track.id)
+                                        } else {
+                                            await store.addToWishlist(track)
+                                        }
+                                    }
+                                } label: {
+                                    Image(systemName: wishlisted ? "bookmark.fill" : "bookmark")
+                                        .font(.title3)
+                                        .foregroundStyle(wishlisted ? playback.themeAccentColor : .secondary)
+                                        .frame(width: 36, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.vertical, 2)
+                        }
+                    }
+                    .listStyle(.plain)
+                }
+            }
+            .navigationTitle("Add to Wishlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                isQueryFocused = true
+            }
+        }
+    }
+
+    private func runSearch() async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        isQueryFocused = false
+        isSearching = true
+        hasSearched = true
+        errorMessage = nil
+        defer { isSearching = false }
+
+        do {
+            results = try await JamAPIClient.shared.searchDeezer(query: trimmed)
+        } catch {
+            results = []
+            errorMessage = error.localizedDescription
         }
     }
 }
