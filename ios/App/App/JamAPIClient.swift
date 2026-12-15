@@ -332,4 +332,11 @@ final class JamAPIClient {
         req.httpBody = try JSONSerialization.data(withJSONObject: ["id": id])
         _ = try await send(req)
     }
+
+    func fetchChartTracks() async throws -> [ChartTrackDTO] {
+        let req = try makeRequest(path: "/api/chart")
+        let data = try await send(req)
+        let dto = try JSONDecoder().decode(ChartResponseDTO.self, from: data)
+        return dto.data ?? []
+    }
 }

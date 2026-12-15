@@ -3,7 +3,9 @@ import UIKit
 
 struct MainSwiftUIView: View {
     private var state: PlaybackStateManager { .shared }
+    private var store: LibraryStore { .shared }
     @State private var selectedTab: String = "library"
+    @State private var browseMode: JamLibraryBrowseMode = .home
     @State private var isSearchActive: Bool = false
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
@@ -15,12 +17,16 @@ struct MainSwiftUIView: View {
     @State private var qualityChangePulse: Int = 0
     @Namespace private var playerNamespace
 
+    private var showNativeHome: Bool {
+        store.hasAuthToken && selectedTab == "library" && !isSearchActive && !showingWebSmartPlaylist
+    }
+
     private var showNativePlaylists: Bool {
         selectedTab == "playlists" && !isSearchActive && !showingWebSmartPlaylist
     }
 
     private var showNativeOverlay: Bool {
-        showNativePlaylists || isSearchActive
+        showNativeHome || showNativePlaylists || isSearchActive
     }
 
     var body: some View {
@@ -30,6 +36,15 @@ struct MainSwiftUIView: View {
                     .ignoresSafeArea(edges: [.top, .bottom])
                     .opacity(showNativeOverlay ? 0 : 1)
                     .allowsHitTesting(!showNativeOverlay)
+
+                if showNativeHome {
+                    NativeHomeView(
+                        browseMode: browseMode,
+                        onNavigate: { route in
+                            nativeNavPath.append(route)
+                        }
+                    )
+                }
 
                 if showNativePlaylists {
                     NativePlaylistsView(
@@ -120,7 +135,18 @@ struct MainSwiftUIView: View {
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    if !showNativeOverlay {
+                    if showNativeHome {
+                        Menu {
+                            Picker("Browse", selection: $browseMode) {
+                                ForEach(JamLibraryBrowseMode.allCases) { mode in
+                                    Label(mode.rawValue, systemImage: mode.sfSymbol)
+                                        .tag(mode)
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "rectangle.stack")
+                        }
+                    } else if !showNativeOverlay {
                         Button(action: {
                             PlaybackStateManager.shared.triggerSort()
                         }) {
@@ -191,10 +217,19 @@ struct MainSwiftUIView: View {
                     } else {
                         Button(action: {
                             withAnimation {
+                                if selectedTab == "library" && browseMode != .home {
+                                    browseMode = .home
+                                }
                                 nativeNavPath = NavigationPath()
                                 showingWebSmartPlaylist = false
                                 selectedTab = "library"
-                                PlaybackStateManager.shared.switchWebTab(tabName: "library")
+                            }
+                            if !store.hasAuthToken {
+                                Task {
+                                    if await store.ensureAuthToken() {
+                                        await store.loadHomeData()
+                                    }
+                                }
                             }
                         }) {
                             Image(systemName: selectedTab == "library" ? "house.fill" : "house")
@@ -238,13 +273,19 @@ struct MainSwiftUIView: View {
                 }
             }
         }
-        .tint(state.themeAccentColor)
-        .onAppear {
-            state.applyWindowTint()
-        }
         .ignoresSafeArea(.keyboard)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
+        .task {
+            if await store.ensureAuthToken() {
+                await store.loadHomeData()
+            } else {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                if await store.ensureAuthToken() {
+                    await store.loadHomeData()
+                }
+            }
+        }
         .onChange(of: state.pendingNativeRoute) { _, route in
             guard let route else { return }
             state.pendingNativeRoute = nil
@@ -263,7 +304,6 @@ struct MainSwiftUIView: View {
         }
         .sheet(isPresented: $showExpandedPlayer) {
             ExpandedPlayerView()
-                .tint(state.themeAccentColor)
                 .presentationDragIndicator(.visible)
                 .navigationTransition(.zoom(sourceID: "expandedPlayer", in: playerNamespace))
         }

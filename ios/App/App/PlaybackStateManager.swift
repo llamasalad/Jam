@@ -135,21 +135,9 @@ final class PlaybackStateManager {
     var currentTheme: String = UserDefaults.standard.string(forKey: "jam_native_theme") ?? "default" {
         didSet {
             UserDefaults.standard.set(currentTheme, forKey: "jam_native_theme")
-            applyWindowTint()
         }
     }
     var pendingNativeRoute: JamNativeRoute? = nil
-
-    func applyWindowTint() {
-        let uiColor = UIColor(activeTheme.accent)
-        UINavigationBar.appearance().tintColor = uiColor
-        for scene in UIApplication.shared.connectedScenes {
-            guard let windowScene = scene as? UIWindowScene else { continue }
-            for window in windowScene.windows {
-                window.tintColor = uiColor
-            }
-        }
-    }
 
     var activeTheme: JamTheme {
         JamTheme.named(currentTheme)
@@ -416,6 +404,22 @@ final class PlaybackStateManager {
 
     func refreshWebPlaylists() {
         evaluateJS("if(typeof window.refreshPlaylistsFromNative==='function')window.refreshPlaylistsFromNative()")
+    }
+
+    func fetchRecentlyPlayedIdsFromWebView() async -> [String] {
+        guard let webView = webViewController?.webView else { return [] }
+        let js = "localStorage.getItem('jam_recently_played') || '[]'"
+        return await withCheckedContinuation { continuation in
+            webView.evaluateJavaScript(js) { result, _ in
+                guard let str = result as? String,
+                      let data = str.data(using: .utf8),
+                      let ids = try? JSONDecoder().decode([String].self, from: data) else {
+                    continuation.resume(returning: [])
+                    return
+                }
+                continuation.resume(returning: ids)
+            }
+        }
     }
 
     func fetchSmartMixCoversFromWebView() async -> [String: String] {

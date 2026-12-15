@@ -194,12 +194,21 @@ final class LibraryStore {
     var artistImageURLs: [String: URL] = [:]
     var albumReleaseDates: [String: String] = [:]
     var playlistTracks: [String: [JamTrack]] = [:]
+    var suggestedTracks: [JamTrack] = []
+    var recentlyPlayedTracks: [JamTrack] = []
+    var recentlyAddedTracks: [JamTrack] = []
+    var hasAuthToken: Bool = !JamAPIClient.shared.authToken.isEmpty
     var isLoadingTracks: Bool = false
     var isLoadingPlaylists: Bool = false
     var loadingPlaylistIds: Set<String> = []
     var errorMessage: String?
 
     private let cacheDir: URL
+    private let smartMixGenres: [String: [String]] = [
+        "smart:genre:upbeat": ["electro", "dance", "rap"],
+        "smart:genre:chill": ["r&b", "dance", "pop"],
+        "smart:genre:flow": ["rap", "r&b", "pop"],
+    ]
 
     private init() {
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
@@ -211,19 +220,281 @@ final class LibraryStore {
         loadCachedSmartMixCoversFromDisk()
         loadCachedArtistImagesFromDisk()
         loadCachedAlbumReleaseDatesFromDisk()
+        loadCachedSuggestedTracks()
+        loadCachedSmartMixesFromDisk()
     }
 
     // MARK: - Auth Sync
 
+    func markAuthTokenAvailable() {
+        if !JamAPIClient.shared.authToken.isEmpty && !hasAuthToken {
+            hasAuthToken = true
+        }
+    }
+
     func ensureAuthToken() async -> Bool {
         if !JamAPIClient.shared.authToken.isEmpty {
+            hasAuthToken = true
             return true
         }
         if let token = await PlaybackStateManager.shared.fetchAuthTokenFromWebView(), !token.isEmpty {
             JamAPIClient.shared.authToken = token
+            hasAuthToken = true
             return true
         }
         return false
+    }
+
+    // MARK: - Home Orchestration, Mixes, Discover, Recent
+
+    func loadHomeData(force: Bool = false) async {
+        await loadTracksLibrary(force: force)
+        if suggestedTracks.isEmpty || force {
+            refreshSuggestedTracks(force: force)
+        }
+        await generateAllSmartMixes(force: force)
+        await loadRecentlyPlayed()
+        await loadRecentlyAdded(force: force)
+    }
+
+    func refreshSuggestedTracks(force: Bool = true) {
+        guard !tracks.isEmpty else { return }
+        let defaults = UserDefaults.standard
+        if !force {
+            let savedTime = defaults.double(forKey: "jam_native_suggested_time")
+            if let ids = defaults.stringArray(forKey: "jam_native_suggested_ids"),
+               !ids.isEmpty,
+               Date().timeIntervalSince1970 - savedTime < 3600 {
+                let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+                let resolved = ids.compactMap { map[$0] }
+                if !resolved.isEmpty {
+                    suggestedTracks = resolved
+                    return
+                }
+            }
+        }
+        let picked = Array(tracks.shuffled().prefix(12))
+        suggestedTracks = picked
+        defaults.set(picked.map(\.id), forKey: "jam_native_suggested_ids")
+        defaults.set(Date().timeIntervalSince1970, forKey: "jam_native_suggested_time")
+    }
+
+    func loadRecentlyPlayed() async {
+        guard !tracks.isEmpty else { return }
+        let webIds = await PlaybackStateManager.shared.fetchRecentlyPlayedIdsFromWebView()
+        let savedIds = UserDefaults.standard.stringArray(forKey: "jam_native_recent_ids") ?? []
+        var merged: [String] = []
+        var seen = Set<String>()
+        for id in (webIds + savedIds) {
+            if !seen.contains(id) {
+                seen.insert(id)
+                merged.append(id)
+            }
+        }
+        if !merged.isEmpty {
+            UserDefaults.standard.set(Array(merged.prefix(50)), forKey: "jam_native_recent_ids")
+        }
+        let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolved = merged.compactMap { map[$0] }
+        recentlyPlayedTracks = resolved
+        playlistTracks["smart:recent"] = resolved
+    }
+
+    func recordRecentlyPlayed(trackId: String) {
+        guard !trackId.isEmpty else { return }
+        var ids = UserDefaults.standard.stringArray(forKey: "jam_native_recent_ids") ?? []
+        ids.removeAll { $0 == trackId }
+        ids.insert(trackId, at: 0)
+        ids = Array(ids.prefix(50))
+        UserDefaults.standard.set(ids, forKey: "jam_native_recent_ids")
+        let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let resolved = ids.compactMap { map[$0] }
+        recentlyPlayedTracks = resolved
+        playlistTracks["smart:recent"] = resolved
+    }
+
+    func loadRecentlyAdded(force: Bool = false) async {
+        if !force && !recentlyAddedTracks.isEmpty { return }
+        guard await ensureAuthToken() else { return }
+        if let added = try? await JamAPIClient.shared.fetchRecentlyAdded(limit: 50) {
+            let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let resolved = added.map { map[$0.id] ?? $0 }
+            recentlyAddedTracks = resolved
+            playlistTracks["smart:newest"] = resolved
+        }
+    }
+
+    var allArtists: [String] {
+        var seen: [String: String] = [:]
+        for t in tracks {
+            let clean = t.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !clean.isEmpty else { continue }
+            let key = clean.lowercased()
+            if seen[key] == nil { seen[key] = clean }
+        }
+        return seen.values.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    var allAlbums: [JamAlbumSummary] {
+        var map: [String: (name: String, artist: String, coverTrack: JamTrack, count: Int)] = [:]
+        for t in tracks {
+            let cleanAlbum = t.album.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleanAlbum.isEmpty else { continue }
+            let cleanArtist = t.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = "\(cleanArtist.lowercased())::\(cleanAlbum.lowercased())"
+            if let existing = map[key] {
+                map[key] = (existing.name, existing.artist, existing.coverTrack, existing.count + 1)
+            } else {
+                map[key] = (cleanAlbum, cleanArtist.isEmpty ? "Unknown Artist" : cleanArtist, t, 1)
+            }
+        }
+        return map.values
+            .map { JamAlbumSummary(name: $0.name, artist: $0.artist, coverTrack: $0.coverTrack, songCount: $0.count) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func generateAllSmartMixes(force: Bool = false) async {
+        guard !tracks.isEmpty else { return }
+        let mixIds = ["smart:random", "smart:genre:upbeat", "smart:genre:chill", "smart:genre:flow"]
+        var usedArtists = Set<String>()
+
+        for mixId in mixIds {
+            let mixTracks = buildSmartMixTracks(for: mixId, force: force)
+            playlistTracks[mixId] = mixTracks
+
+            // Resolve unique cover artist for each mix
+            var chosenArtist = ""
+            for t in mixTracks {
+                let clean = t.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty && !usedArtists.contains(clean.lowercased()) {
+                    chosenArtist = clean
+                    break
+                }
+            }
+            if chosenArtist.isEmpty, let first = mixTracks.first {
+                chosenArtist = first.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if !chosenArtist.isEmpty {
+                usedArtists.insert(chosenArtist.lowercased())
+                if smartMixCoverURLs[mixId] == nil || force {
+                    if let url = await loadArtistImage(for: chosenArtist) {
+                        smartMixCoverURLs[mixId] = url
+                    }
+                }
+            }
+        }
+        saveSmartMixCoversToDisk(smartMixCoverURLs)
+    }
+
+    private func buildSmartMixTracks(for mixId: String, force: Bool) -> [JamTrack] {
+        let defaults = UserDefaults.standard
+        let idsKey = "jam_native_mix_ids_\(mixId)"
+        let timeKey = "jam_native_mix_time_\(mixId)"
+        let trackMap = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+        if !force {
+            let savedTime = defaults.double(forKey: timeKey)
+            if let ids = defaults.stringArray(forKey: idsKey),
+               !ids.isEmpty,
+               Date().timeIntervalSince1970 - savedTime < 86400 {
+                let resolved = ids.compactMap { trackMap[$0] }
+                if !resolved.isEmpty { return resolved }
+            }
+        }
+
+        let selected: [JamTrack]
+        if mixId == "smart:random" {
+            selected = Array(tracks.shuffled().prefix(20))
+        } else if let genres = smartMixGenres[mixId] {
+            let genreSet = Set(genres)
+            let matched = tracks.filter { genreSet.contains($0.genre.lowercased()) }
+            if matched.isEmpty {
+                selected = Array(tracks.shuffled().prefix(20))
+            } else {
+                var picked: [JamTrack] = []
+                var seen = Set<String>()
+                for g in genres {
+                    let group = matched.filter { $0.genre.lowercased() == g }.shuffled().prefix(5)
+                    for t in group where !seen.contains(t.id) {
+                        seen.insert(t.id)
+                        picked.append(t)
+                    }
+                }
+                if picked.count < 20 {
+                    let overflow = matched.filter { !seen.contains($0.id) }.shuffled().prefix(20 - picked.count)
+                    picked.append(contentsOf: overflow)
+                }
+                selected = picked.shuffled()
+            }
+        } else {
+            selected = []
+        }
+
+        if !selected.isEmpty {
+            defaults.set(selected.map(\.id), forKey: idsKey)
+            defaults.set(Date().timeIntervalSince1970, forKey: timeKey)
+        }
+        return selected
+    }
+
+    private func loadChartTracksResolved() async throws -> [JamTrack] {
+        let dtos = try await JamAPIClient.shared.fetchChartTracks()
+        if tracks.isEmpty {
+            await loadTracksLibrary()
+        }
+
+        func norm(_ s: String?) -> String {
+            (s ?? "")
+                .lowercased()
+                .folding(options: .diacriticInsensitive, locale: .current)
+                .replacingOccurrences(of: "\\([^)]*\\)|\\[[^\\]]*\\]", with: "", options: .regularExpression)
+                .replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
+        }
+
+        var exactLookup: [String: JamTrack] = [:]
+        var byTitle: [String: [(track: JamTrack, normArtist: String)]] = [:]
+        for t in tracks {
+            let nt = norm(t.title)
+            let na = norm(t.artist)
+            let key = "\(nt)|\(na)"
+            if exactLookup[key] == nil { exactLookup[key] = t }
+            if !nt.isEmpty {
+                byTitle[nt, default: []].append((t, na))
+            }
+        }
+
+        return dtos.map { dto in
+            let dt = norm(dto.title)
+            let da = norm(dto.artist?.name)
+            if let exact = exactLookup["\(dt)|\(da)"] {
+                return exact
+            }
+            if let candidates = byTitle[dt],
+               let fuzzy = candidates.first(where: { $0.normArtist.contains(da) || da.contains($0.normArtist) }) {
+                return fuzzy.track
+            }
+            return dto.toPreviewTrack()
+        }
+    }
+
+    private func loadCachedSuggestedTracks() {
+        guard !tracks.isEmpty else { return }
+        if let ids = UserDefaults.standard.stringArray(forKey: "jam_native_suggested_ids"), !ids.isEmpty {
+            let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let resolved = ids.compactMap { map[$0] }
+            if !resolved.isEmpty { suggestedTracks = resolved }
+        }
+    }
+
+    private func loadCachedSmartMixesFromDisk() {
+        guard !tracks.isEmpty else { return }
+        let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for mixId in ["smart:random", "smart:genre:upbeat", "smart:genre:chill", "smart:genre:flow"] {
+            if let ids = UserDefaults.standard.stringArray(forKey: "jam_native_mix_ids_\(mixId)"), !ids.isEmpty {
+                let resolved = ids.compactMap { map[$0] }
+                if !resolved.isEmpty { playlistTracks[mixId] = resolved }
+            }
+        }
     }
 
     // MARK: - Full Library Tracks Loading & Queries
@@ -473,20 +744,29 @@ final class LibraryStore {
         defer { loadingPlaylistIds.remove(playlist.id) }
 
         do {
-            let tracks: [JamTrack]
+            let loadedTracks: [JamTrack]
             switch playlist.id {
             case "smart:favorites":
-                tracks = try await JamAPIClient.shared.fetchFavorites()
+                loadedTracks = try await JamAPIClient.shared.fetchFavorites()
             case "smart:wishlist":
-                tracks = try await JamAPIClient.shared.fetchWishlist()
+                loadedTracks = try await JamAPIClient.shared.fetchWishlist()
             case "smart:newest":
-                tracks = try await JamAPIClient.shared.fetchRecentlyAdded()
+                loadedTracks = try await JamAPIClient.shared.fetchRecentlyAdded()
+            case "smart:recent":
+                if tracks.isEmpty { await loadTracksLibrary() }
+                await loadRecentlyPlayed()
+                loadedTracks = recentlyPlayedTracks
+            case "smart:charts":
+                loadedTracks = try await loadChartTracksResolved()
+            case "smart:random", "smart:genre:upbeat", "smart:genre:chill", "smart:genre:flow":
+                if tracks.isEmpty { await loadTracksLibrary() }
+                loadedTracks = buildSmartMixTracks(for: playlist.id, force: force)
             default:
-                tracks = try await JamAPIClient.shared.fetchPlaylistTracks(id: playlist.id)
+                loadedTracks = try await JamAPIClient.shared.fetchPlaylistTracks(id: playlist.id)
             }
-            playlistTracks[playlist.id] = tracks
-            updatePlaylistSongCount(id: playlist.id, count: tracks.count)
-            return tracks
+            playlistTracks[playlist.id] = loadedTracks
+            updatePlaylistSongCount(id: playlist.id, count: loadedTracks.count)
+            return loadedTracks
         } catch {
             errorMessage = error.localizedDescription
             return playlistTracks[playlist.id] ?? []

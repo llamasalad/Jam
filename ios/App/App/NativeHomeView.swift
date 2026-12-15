@@ -1,0 +1,582 @@
+import SwiftUI
+import UIKit
+
+struct NativeHomeView: View {
+    let browseMode: JamLibraryBrowseMode
+    let onNavigate: (JamNativeRoute) -> Void
+
+    private var store: LibraryStore { .shared }
+    private var playback: PlaybackStateManager { .shared }
+
+    @State private var allSongsExpanded = false
+    @State private var refreshSpin = 0
+
+    private let twoColumns = [
+        GridItem(.flexible(), spacing: 12),
+        GridItem(.flexible(), spacing: 12),
+    ]
+
+    var body: some View {
+        ScrollView {
+            switch browseMode {
+            case .home:
+                homeContent
+            case .artists:
+                artistsGridContent
+            case .albums:
+                albumsGridContent
+            }
+        }
+        .background(Color(.systemBackground))
+        .refreshable {
+            await store.loadHomeData(force: true)
+        }
+        .task {
+            await store.loadHomeData()
+        }
+    }
+
+    // MARK: - Home Content
+
+    private var homeContent: some View {
+        LazyVStack(alignment: .leading, spacing: 24) {
+            if store.isLoadingTracks && store.tracks.isEmpty {
+                VStack(spacing: 12) {
+                    ProgressView()
+                    Text("Loading library...")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 80)
+            } else {
+                smartMixesGrid
+
+                if !store.suggestedTracks.isEmpty {
+                    discoverSection
+                }
+
+                if !upcomingQueueItems.isEmpty {
+                    upNextSection
+                }
+
+                if !visibleRecentlyPlayed.isEmpty {
+                    recentlyPlayedSection
+                }
+
+                if !store.recentlyAddedTracks.isEmpty {
+                    recentlyAddedSection
+                }
+
+                if !store.tracks.isEmpty {
+                    allSongsSection
+                }
+            }
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+    }
+
+    // MARK: - Daily Mixes + Hits Grid
+
+    private var homeMixPlaylists: [JamPlaylist] {
+        let targetIds = ["smart:random", "smart:genre:upbeat", "smart:genre:chill", "smart:genre:flow", "smart:charts"]
+        return targetIds.compactMap { id in
+            store.smartPlaylists.first(where: { $0.id == id })
+        }
+    }
+
+    private var smartMixesGrid: some View {
+        LazyVGrid(columns: twoColumns, spacing: 12) {
+            ForEach(homeMixPlaylists) { playlist in
+                Button {
+                    onNavigate(.playlist(playlist))
+                } label: {
+                    HomeSmartMixCard(playlist: playlist)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 16)
+    }
+
+    // MARK: - Discover Carousel
+
+    private var discoverSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Text("Discover")
+                    .font(.title3.bold())
+
+                Button {
+                    refreshSpin += 1
+                    store.refreshSuggestedTracks(force: true)
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(playback.themeAccentColor)
+                        .rotationEffect(.degrees(Double(refreshSpin) * 360))
+                        .animation(.easeInOut(duration: 0.45), value: refreshSpin)
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+
+            trackCarousel(tracks: store.suggestedTracks)
+        }
+    }
+
+    // MARK: - Up Next Carousel
+
+    private struct UpcomingQueueItem: Identifiable {
+        let index: Int
+        let id: String
+        let title: String
+        let artist: String
+        let coverUrl: URL?
+    }
+
+    private var upcomingQueueItems: [UpcomingQueueItem] {
+        let start = playback.queueIndex + 1
+        guard start > 0 && start < playback.queue.count else { return [] }
+        let slice = playback.queue[start..<min(start + 12, playback.queue.count)]
+        return slice.enumerated().compactMap { offset, dict in
+            let idx = start + offset
+            let id = (dict["id"] as? String) ?? "\(idx)"
+            let title = (dict["title"] as? String) ?? "Untitled"
+            let artist = (dict["artist"] as? String) ?? ""
+            var coverURL: URL? = nil
+            if let rawCover = dict["coverUrl"] as? String, !rawCover.isEmpty {
+                coverURL = URL(string: rawCover)
+            }
+            if coverURL == nil {
+                coverURL = JamAPIClient.shared.coverArtURL(id: id, size: 300)
+            }
+            return UpcomingQueueItem(index: idx, id: "\(idx)-\(id)", title: title, artist: artist, coverUrl: coverURL)
+        }
+    }
+
+    private var upNextSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Up Next")
+                .font(.title3.bold())
+                .padding(.horizontal, 16)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(upcomingQueueItems) { item in
+                        Button {
+                            playback.playQueueItem(at: item.index)
+                        } label: {
+                            trackCardView(title: item.title, artist: item.artist, coverURL: item.coverUrl)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+
+    // MARK: - Recently Played Carousel
+
+    private var visibleRecentlyPlayed: [JamTrack] {
+        let currentId = playback.currentTrackId
+        let filtered = store.recentlyPlayedTracks.filter { $0.id != currentId }
+        return Array(filtered.prefix(12))
+    }
+
+    private var recentlyPlayedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                if let pl = store.smartPlaylists.first(where: { $0.id == "smart:recent" }) {
+                    onNavigate(.playlist(pl))
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Recently Played")
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+
+            trackCarousel(tracks: visibleRecentlyPlayed)
+        }
+    }
+
+    // MARK: - Recently Added Carousel
+
+    private var recentlyAddedSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                if let pl = store.smartPlaylists.first(where: { $0.id == "smart:newest" }) {
+                    onNavigate(.playlist(pl))
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("Recently Added")
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                    Image(systemName: "chevron.right")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
+
+            trackCarousel(tracks: Array(store.recentlyAddedTracks.prefix(12)))
+        }
+    }
+
+    // MARK: - Collapsible All Songs
+
+    private var sortedAllSongs: [JamTrack] {
+        store.tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private var allSongsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    allSongsExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("All Songs")
+                        .font(.title3.bold())
+                        .foregroundStyle(.primary)
+                    Text("\(store.tracks.count)")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: allSongsExpanded ? "chevron.up" : "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if allSongsExpanded {
+                let songs = sortedAllSongs
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { _, track in
+                        TrackRowView(
+                            track: track,
+                            isActive: playback.currentTrackId == track.id,
+                            isPlaying: playback.isPlaying,
+                            onTap: {
+                                store.recordRecentlyPlayed(trackId: track.id)
+                                playback.playTrack(id: track.id, queueIds: songs.map(\.id), shuffled: false)
+                            },
+                            onAddToQueue: {
+                                playback.addTrackToQueue(id: track.id)
+                            },
+                            onToggleStar: {
+                                _ = Task { await store.toggleStar(for: track, in: "") }
+                            },
+                            onGoToArtist: {
+                                onNavigate(.artist(JamArtistRoute(name: track.artist)))
+                            },
+                            onGoToAlbum: {
+                                onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
+                            }
+                        )
+                        .padding(.horizontal, 16)
+                        Divider()
+                            .padding(.leading, 74)
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Artists Grid Mode
+
+    private var artistsGridContent: some View {
+        let artists = store.allArtists
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Artists")
+                .font(.title2.bold())
+                .padding(.horizontal, 16)
+
+            LazyVGrid(columns: twoColumns, spacing: 16) {
+                ForEach(artists, id: \.self) { artistName in
+                    Button {
+                        onNavigate(.artist(JamArtistRoute(name: artistName)))
+                    } label: {
+                        HomeArtistCard(artistName: artistName)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+    }
+
+    // MARK: - Albums Grid Mode
+
+    private var albumsGridContent: some View {
+        let albums = store.allAlbums
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Albums")
+                .font(.title2.bold())
+                .padding(.horizontal, 16)
+
+            LazyVGrid(columns: twoColumns, spacing: 16) {
+                ForEach(albums) { album in
+                    Button {
+                        onNavigate(.album(JamAlbumRoute(name: album.name, artist: album.artist)))
+                    } label: {
+                        HomeAlbumCard(album: album)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+        .padding(.top, 8)
+        .padding(.bottom, 24)
+    }
+
+    // MARK: - Shared Carousel Helpers
+
+    private func trackCarousel(tracks: [JamTrack]) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 12) {
+                ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
+                    Button {
+                        store.recordRecentlyPlayed(trackId: track.id)
+                        playback.playTrack(id: track.id, queueIds: tracks.map(\.id), shuffled: false)
+                    } label: {
+                        trackCardView(
+                            title: track.title,
+                            artist: track.artist,
+                            coverURL: JamAPIClient.shared.coverArtURL(for: track, size: 300)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button {
+                            playback.addTrackToQueue(id: track.id)
+                        } label: {
+                            Label("Add to Queue", systemImage: "text.badge.plus")
+                        }
+                        if !track.artist.isEmpty {
+                            Button {
+                                onNavigate(.artist(JamArtistRoute(name: track.artist)))
+                            } label: {
+                                Label("Go to Artist", systemImage: "person.wave.2")
+                            }
+                        }
+                        if !track.album.isEmpty {
+                            Button {
+                                onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
+                            } label: {
+                                Label("Go to Album", systemImage: "square.stack")
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    private func trackCardView(title: String, artist: String, coverURL: URL?) -> some View {
+        ZStack(alignment: .bottomLeading) {
+            CachedArtworkView(url: coverURL) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(.secondarySystemFill))
+                    .overlay(
+                        Image(systemName: "music.note")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    )
+            }
+            .frame(width: 148, height: 148)
+            .clipped()
+
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.85)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title.isEmpty ? "Untitled" : title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+
+                if !artist.isEmpty {
+                    Text(artist)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                        .lineLimit(1)
+                }
+            }
+            .padding(10)
+        }
+        .frame(width: 148, height: 148)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+// MARK: - Spotify-Style Smart Mix Card
+
+private struct HomeSmartMixCard: View {
+    let playlist: JamPlaylist
+    private var store: LibraryStore { .shared }
+
+    private var mixKey: String {
+        playlist.smartMixKey ?? (playlist.id == "smart:charts" ? "charts" : "random")
+    }
+
+    private var baseColor: Color {
+        switch mixKey {
+        case "random": return Color(red: 139/255, green: 92/255, blue: 246/255)
+        case "upbeat": return Color(red: 244/255, green: 63/255, blue: 94/255)
+        case "chill": return Color(red: 16/255, green: 185/255, blue: 129/255)
+        case "flow": return Color(red: 14/255, green: 165/255, blue: 233/255)
+        default: return Color(red: 177/255, green: 109/255, blue: 21/255)
+        }
+    }
+
+    private var badgeAccent: Color {
+        switch mixKey {
+        case "random": return Color(red: 216/255, green: 180/255, blue: 254/255) // #d8b4fe
+        case "upbeat": return Color(red: 253/255, green: 164/255, blue: 175/255) // #fda4af
+        case "chill": return Color(red: 110/255, green: 231/255, blue: 183/255)  // #6ee7b7
+        case "flow": return Color(red: 125/255, green: 211/255, blue: 252/255)   // #7dd3fc
+        default: return Color(red: 253/255, green: 224/255, blue: 71/255)        // #fde047
+        }
+    }
+
+    private var splitBadge: (label: String, number: String?) {
+        let parts = playlist.name.split(separator: " ")
+        if let last = parts.last, let num = Int(last), parts.count > 1 {
+            let label = parts.dropLast().joined(separator: " ")
+            return (label, String(format: "%02d", num))
+        }
+        return (playlist.name, nil)
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if let coverURL = store.smartMixCoverURLs[playlist.id] {
+                SmartMixCoverView(url: coverURL, mixKey: mixKey)
+            } else {
+                baseColor
+                    .overlay(
+                        Image(systemName: playlist.sfSymbol)
+                            .font(.system(size: 36, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    )
+            }
+
+            HStack(alignment: .bottom, spacing: 6) {
+                Text(splitBadge.label)
+                    .font(.system(size: 13, weight: .heavy))
+                    .tracking(-0.3)
+                    .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(badgeAccent)
+                    .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+
+                Spacer(minLength: 4)
+
+                if let num = splitBadge.number {
+                    Text(num)
+                        .font(.system(size: 22, weight: .heavy).monospacedDigit())
+                        .tracking(-0.6)
+                        .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(badgeAccent)
+                        .shadow(color: .black.opacity(0.25), radius: 4, y: 2)
+                }
+            }
+            .padding(8)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 118)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+// MARK: - Artists & Albums Grid Cards
+
+private struct HomeArtistCard: View {
+    let artistName: String
+    private var store: LibraryStore { .shared }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            CachedArtworkView(url: store.artistImageURL(for: artistName)) {
+                Circle()
+                    .fill(Color(.secondarySystemFill))
+                    .overlay(
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(.secondary)
+                    )
+            }
+            .aspectRatio(1, contentMode: .fill)
+            .clipShape(Circle())
+
+            Text(artistName)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+        }
+        .task(id: artistName) {
+            _ = await store.loadArtistImage(for: artistName)
+        }
+    }
+}
+
+private struct HomeAlbumCard: View {
+    let album: JamAlbumSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CachedArtworkView(url: JamAPIClient.shared.coverArtURL(for: album.coverTrack, size: 300)) {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color(.secondarySystemFill))
+                    .overlay(
+                        Image(systemName: "square.stack")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                    )
+            }
+            .aspectRatio(1, contentMode: .fill)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+            Text(album.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            Text(album.artist)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+}

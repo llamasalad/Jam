@@ -220,7 +220,7 @@ private struct PlaylistRowView: View {
     }
 }
 
-private struct SmartMixCoverView: View {
+struct SmartMixCoverView: View {
     let url: URL
     let mixKey: String
 
@@ -520,7 +520,9 @@ struct NativePlaylistDetailView: View {
 
     @ViewBuilder
     private var detailCover: some View {
-        if livePlaylist.isSmart {
+        if livePlaylist.isDailyMix, let coverURL = store.smartMixCoverURLs[livePlaylist.id] {
+            SmartMixCoverView(url: coverURL, mixKey: livePlaylist.smartMixKey ?? "random")
+        } else if livePlaylist.isSmart {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(Color(.secondarySystemFill))
                 .overlay(
@@ -546,6 +548,7 @@ struct NativePlaylistDetailView: View {
         if track.isPreview {
             playback.playPreviewTracks(list, startingAt: track.id)
         } else {
+            store.recordRecentlyPlayed(trackId: track.id)
             playback.playTrack(id: track.id, queueIds: list.map(\.id), shuffled: false)
         }
     }

@@ -95,7 +95,7 @@ struct JamPlaylist: Identifiable, Codable, Hashable {
     }
 
     var supportsNativeDetail: Bool {
-        !isSmart || id == "smart:favorites" || id == "smart:wishlist" || id == "smart:newest"
+        true
     }
 
     var showsTrackCount: Bool {
@@ -353,4 +353,80 @@ struct JamAlbumSummary: Identifiable, Hashable {
     let artist: String
     let coverTrack: JamTrack
     let songCount: Int
+}
+
+enum JamLibraryBrowseMode: String, CaseIterable, Identifiable {
+    case home = "Home"
+    case artists = "Artists"
+    case albums = "Albums"
+
+    var id: String { rawValue }
+
+    var sfSymbol: String {
+        switch self {
+        case .home: return "house"
+        case .artists: return "person.2"
+        case .albums: return "square.stack"
+        }
+    }
+}
+
+struct FlexibleStringID: Decodable {
+    let value: String
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let str = try? container.decode(String.self) {
+            self.value = str
+        } else if let intVal = try? container.decode(Int.self) {
+            self.value = String(intVal)
+        } else {
+            self.value = ""
+        }
+    }
+}
+
+struct ChartResponseDTO: Decodable {
+    let data: [ChartTrackDTO]?
+}
+
+struct ChartTrackDTO: Decodable {
+    struct ArtistDTO: Decodable {
+        let name: String?
+    }
+    struct AlbumDTO: Decodable {
+        let title: String?
+        let cover: String?
+        let coverMedium: String?
+
+        enum CodingKeys: String, CodingKey {
+            case title
+            case cover
+            case coverMedium = "cover_medium"
+        }
+    }
+
+    let id: FlexibleStringID?
+    let title: String?
+    let duration: Double?
+    let preview: String?
+    let artist: ArtistDTO?
+    let album: AlbumDTO?
+
+    func toPreviewTrack() -> JamTrack {
+        let rawId = id?.value ?? UUID().uuidString
+        let trackId = (preview != nil && !(preview?.isEmpty ?? true)) ? preview! : "deezer:\(rawId)"
+        return JamTrack(
+            id: trackId,
+            title: title ?? "",
+            artist: artist?.name ?? "",
+            album: album?.title ?? "",
+            duration: duration ?? 30,
+            suffix: "mp3",
+            starred: false,
+            genre: "",
+            coverArt: nil,
+            streamUrl: preview,
+            customCoverUrl: album?.coverMedium ?? album?.cover
+        )
+    }
 }
