@@ -255,6 +255,9 @@ final class LibraryStore {
         await generateAllSmartMixes(force: force)
         await loadRecentlyPlayed()
         await loadRecentlyAdded(force: force)
+        if userPlaylists.isEmpty || force {
+            await loadPlaylists(force: force)
+        }
     }
 
     func refreshSuggestedTracks(force: Bool = true) {
@@ -710,6 +713,56 @@ final class LibraryStore {
         }
 
         await loadSmartMixCovers()
+        await preloadUserPlaylistTracks(force: force)
+    }
+
+    func preloadUserPlaylistTracks(force: Bool = false) async {
+        guard await ensureAuthToken() else { return }
+        for pl in userPlaylists {
+            if !force && playlistTracks[pl.id] != nil { continue }
+            if let loaded = try? await JamAPIClient.shared.fetchPlaylistTracks(id: pl.id) {
+                playlistTracks[pl.id] = loaded
+                updatePlaylistSongCount(id: pl.id, count: loaded.count)
+            }
+        }
+    }
+
+    func playlistsAvailableToAdd(trackId: String, excludingPlaylistId: String? = nil) -> [JamPlaylist] {
+        userPlaylists.filter { pl in
+            if let excluding = excludingPlaylistId, pl.id == excluding {
+                return false
+            }
+            if let existing = playlistTracks[pl.id], existing.contains(where: { $0.id == trackId }) {
+                return false
+            }
+            return true
+        }
+    }
+
+    func addTrack(_ track: JamTrack, toPlaylist playlistId: String) async {
+        guard !track.isPreview, await ensureAuthToken() else { return }
+        var current = playlistTracks[playlistId] ?? []
+        if current.contains(where: { $0.id == track.id }) { return }
+
+        current.append(track)
+        playlistTracks[playlistId] = current
+        if let idx = userPlaylists.firstIndex(where: { $0.id == playlistId }) {
+            userPlaylists[idx].songCount = max(userPlaylists[idx].songCount + 1, current.count)
+            savePlaylistsToDisk(userPlaylists)
+        }
+
+        do {
+            try await JamAPIClient.shared.addTrackToPlaylist(playlistId: playlistId, trackId: track.id)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            PlaybackStateManager.shared.refreshWebPlaylists()
+        } catch {
+            playlistTracks[playlistId]?.removeAll { $0.id == track.id }
+            if let idx = userPlaylists.firstIndex(where: { $0.id == playlistId }) {
+                userPlaylists[idx].songCount = max(0, userPlaylists[idx].songCount - 1)
+                savePlaylistsToDisk(userPlaylists)
+            }
+            errorMessage = error.localizedDescription
+        }
     }
 
     func loadSmartMixCovers() async {

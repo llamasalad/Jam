@@ -186,6 +186,7 @@ struct NativeHomeView: View {
                         .buttonStyle(.plain)
                         .contextMenu {
                             if let track = store.tracks.first(where: { $0.id == item.trackId }) {
+                                AddToPlaylistMenuView(track: track)
                                 Button {
                                     _ = Task { await store.toggleStar(for: track, in: "") }
                                 } label: {
@@ -419,6 +420,15 @@ struct NativeHomeView: View {
                             playback.addTrackToQueue(id: track.id)
                         } label: {
                             Label("Add to Queue", systemImage: "text.badge.plus")
+                        }
+                        AddToPlaylistMenuView(track: track)
+                        Button {
+                            _ = Task { await store.toggleStar(for: track, in: "") }
+                        } label: {
+                            Label(
+                                track.starred ? "Remove from Favorites" : "Add to Favorites",
+                                systemImage: track.starred ? "star.slash" : "star"
+                            )
                         }
                         if !track.artist.isEmpty {
                             Button {

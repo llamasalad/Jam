@@ -10,6 +10,7 @@ struct TrackRowView: View {
     var showGoToArtist: Bool = true
     var showGoToAlbum: Bool = true
     var showRemoveAction: Bool = false
+    var currentPlaylistId: String? = nil
     let onTap: () -> Void
     let onAddToQueue: () -> Void
     let onToggleStar: () -> Void
@@ -88,6 +89,7 @@ struct TrackRowView: View {
                 Button(action: onAddToQueue) {
                     Label("Add to Queue", systemImage: "text.badge.plus")
                 }
+                AddToPlaylistMenuView(track: track, excludingPlaylistId: currentPlaylistId)
                 Button(action: onToggleStar) {
                     Label(
                         track.starred ? "Remove from Favorites" : "Add to Favorites",
@@ -111,6 +113,27 @@ struct TrackRowView: View {
                     Label("Remove from Playlist", systemImage: "trash")
                 }
                 .tint(.red)
+            }
+        }
+    }
+}
+
+struct AddToPlaylistMenuView: View {
+    let track: JamTrack
+    var excludingPlaylistId: String? = nil
+    private var store: LibraryStore { .shared }
+
+    var body: some View {
+        let available = store.playlistsAvailableToAdd(trackId: track.id, excludingPlaylistId: excludingPlaylistId)
+        if !track.isPreview && !available.isEmpty {
+            Menu {
+                ForEach(available) { playlist in
+                    Button(playlist.name) {
+                        _ = Task { await store.addTrack(track, toPlaylist: playlist.id) }
+                    }
+                }
+            } label: {
+                Label("Add to Playlist", systemImage: "music.note.list")
             }
         }
     }

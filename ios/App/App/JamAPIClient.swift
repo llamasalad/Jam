@@ -240,6 +240,21 @@ final class JamAPIClient {
         }
     }
 
+    func addTrackToPlaylist(playlistId: String, trackId: String) async throws {
+        let req = try makeRequest(
+            path: "/api/subsonic/updatePlaylist",
+            queryItems: [
+                URLQueryItem(name: "playlistId", value: playlistId),
+                URLQueryItem(name: "songIdToAdd", value: trackId),
+            ]
+        )
+        let data = try await send(req)
+        let env = try JSONDecoder().decode(SubsonicEnvelope<SubsonicStatusBody>.self, from: data)
+        if env.subsonicResponse?.status == "failed" {
+            throw JamAPIError.subsonicFailed
+        }
+    }
+
     func removeTrackFromPlaylist(playlistId: String, songIndex: Int) async throws {
         let req = try makeRequest(
             path: "/api/subsonic/updatePlaylist",

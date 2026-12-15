@@ -413,6 +413,7 @@ struct NativePlaylistDetailView: View {
                         isActive: playback.currentTrackId == track.id,
                         isPlaying: playback.isPlaying,
                         showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
+                        currentPlaylistId: playlist.isSmart ? nil : playlist.id,
                         onTap: {
                             playTrack(track)
                         },
