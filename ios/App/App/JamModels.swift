@@ -324,3 +324,33 @@ struct DeezerSearchTrack: Identifiable, Decodable, Hashable {
 struct ArtistImageResponseDTO: Decodable {
     let picture: String?
 }
+
+struct AlbumInfoResponseDTO: Decodable {
+    let id: Int?
+    let title: String?
+    let artist: String?
+    let releaseDate: String?
+}
+
+struct JamAlbumRoute: Hashable {
+    let name: String
+    let artist: String?
+}
+
+struct JamArtistRoute: Hashable {
+    let name: String
+}
+
+enum JamNativeRoute: Hashable {
+    case playlist(JamPlaylist)
+    case album(JamAlbumRoute)
+    case artist(JamArtistRoute)
+}
+
+struct JamAlbumSummary: Identifiable, Hashable {
+    var id: String { "\(artist.lowercased())::\(name.lowercased())" }
+    let name: String
+    let artist: String
+    let coverTrack: JamTrack
+    let songCount: Int
+}

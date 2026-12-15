@@ -28,6 +28,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
             window.frame = window.screen.bounds
         }
         window.rootViewController = hostingController
+        window.tintColor = UIColor(PlaybackStateManager.shared.themeAccentColor)
         window.makeKeyAndVisible()
         self.window = window
 
@@ -880,6 +881,7 @@ public class AudioPlayerPlugin: CAPPlugin, CAPBridgedPlugin {
             JamAPIClient.shared.authToken = token
             Task { @MainActor in
                 await LibraryStore.shared.loadPlaylists()
+                await LibraryStore.shared.loadTracksLibrary()
             }
         }
         call.resolve()

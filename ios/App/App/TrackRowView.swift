@@ -5,6 +5,10 @@ struct TrackRowView: View {
     let track: JamTrack
     let isActive: Bool
     let isPlaying: Bool
+    var showArtwork: Bool = true
+    var showArtist: Bool = true
+    var showGoToArtist: Bool = true
+    var showGoToAlbum: Bool = true
     var showRemoveAction: Bool = false
     let onTap: () -> Void
     let onAddToQueue: () -> Void
@@ -18,17 +22,19 @@ struct TrackRowView: View {
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 12) {
-                CachedArtworkView(url: JamAPIClient.shared.coverArtURL(for: track, size: 120)) {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color(.tertiarySystemFill))
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        )
+                if showArtwork {
+                    CachedArtworkView(url: JamAPIClient.shared.coverArtURL(for: track, size: 120)) {
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color(.tertiarySystemFill))
+                            .overlay(
+                                Image(systemName: "music.note")
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                            )
+                    }
+                    .frame(width: 46, height: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
-                .frame(width: 46, height: 46)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
@@ -42,7 +48,7 @@ struct TrackRowView: View {
                         }
                     }
 
-                    if !track.artist.isEmpty {
+                    if showArtist && !track.artist.isEmpty {
                         Text(track.artist)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
@@ -57,7 +63,7 @@ struct TrackRowView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, showArtwork ? 4 : 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -74,6 +80,7 @@ struct TrackRowView: View {
                 Button(role: .destructive, action: onRemove) {
                     Label("Remove", systemImage: "trash")
                 }
+                .tint(.red)
             }
         }
         .contextMenu {
@@ -87,12 +94,12 @@ struct TrackRowView: View {
                         systemImage: track.starred ? "star.slash" : "star"
                     )
                 }
-                if !track.artist.isEmpty {
+                if showGoToArtist && !track.artist.isEmpty {
                     Button(action: onGoToArtist) {
                         Label("Go to Artist", systemImage: "person.wave.2")
                     }
                 }
-                if !track.album.isEmpty {
+                if showGoToAlbum && !track.album.isEmpty {
                     Button(action: onGoToAlbum) {
                         Label("Go to Album", systemImage: "square.stack")
                     }
@@ -103,6 +110,7 @@ struct TrackRowView: View {
                 Button(role: .destructive, action: onRemove) {
                     Label("Remove from Playlist", systemImage: "trash")
                 }
+                .tint(.red)
             }
         }
     }

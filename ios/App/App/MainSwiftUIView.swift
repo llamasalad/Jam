@@ -19,18 +19,22 @@ struct MainSwiftUIView: View {
         selectedTab == "playlists" && !isSearchActive && !showingWebSmartPlaylist
     }
 
+    private var showNativeOverlay: Bool {
+        showNativePlaylists || isSearchActive
+    }
+
     var body: some View {
         NavigationStack(path: $nativeNavPath) {
             ZStack {
                 CapacitorWebViewRepresentable()
                     .ignoresSafeArea(edges: [.top, .bottom])
-                    .opacity(showNativePlaylists ? 0 : 1)
-                    .allowsHitTesting(!showNativePlaylists)
+                    .opacity(showNativeOverlay ? 0 : 1)
+                    .allowsHitTesting(!showNativeOverlay)
 
                 if showNativePlaylists {
                     NativePlaylistsView(
                         onSelectPlaylist: { playlist in
-                            nativeNavPath.append(playlist)
+                            nativeNavPath.append(JamNativeRoute.playlist(playlist))
                         },
                         onOpenWebSmartPlaylist: { playlist in
                             showingWebSmartPlaylist = true
@@ -39,17 +43,44 @@ struct MainSwiftUIView: View {
                     )
                     .background(Color(.systemGroupedBackground))
                 }
+
+                if isSearchActive {
+                    NativeSearchView(
+                        query: searchQuery,
+                        onNavigate: { route in
+                            isSearchFieldFocused = false
+                            nativeNavPath.append(route)
+                        }
+                    )
+                }
             }
-            .navigationDestination(for: JamPlaylist.self) { playlist in
-                NativePlaylistDetailView(
-                    playlist: playlist,
-                    showExpandedPlayer: $showExpandedPlayer,
-                    onNavigateToWebDetail: {
-                        nativeNavPath = NavigationPath()
-                        showingWebSmartPlaylist = false
-                        selectedTab = "library"
-                    }
-                )
+            .navigationDestination(for: JamNativeRoute.self) { route in
+                switch route {
+                case .playlist(let playlist):
+                    NativePlaylistDetailView(
+                        playlist: playlist,
+                        showExpandedPlayer: $showExpandedPlayer,
+                        onNavigate: { nextRoute in
+                            nativeNavPath.append(nextRoute)
+                        }
+                    )
+                case .album(let albumRoute):
+                    NativeAlbumDetailView(
+                        route: albumRoute,
+                        showExpandedPlayer: $showExpandedPlayer,
+                        onNavigate: { nextRoute in
+                            nativeNavPath.append(nextRoute)
+                        }
+                    )
+                case .artist(let artistRoute):
+                    NativeArtistDetailView(
+                        route: artistRoute,
+                        showExpandedPlayer: $showExpandedPlayer,
+                        onNavigate: { nextRoute in
+                            nativeNavPath.append(nextRoute)
+                        }
+                    )
+                }
             }
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -79,21 +110,23 @@ struct MainSwiftUIView: View {
                 }
                 .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if !showNativePlaylists && state.isInDetailView {
+                    if !showNativeOverlay && state.isInDetailView {
                         Button(action: {
                             PlaybackStateManager.shared.navigateBack()
                         }) {
                             Image(systemName: "chevron.left")
+                                .foregroundStyle(state.themeAccentColor)
                         }
                     }
                 }
 
                 ToolbarItem(placement: .topBarTrailing) {
-                    if !showNativePlaylists {
+                    if !showNativeOverlay {
                         Button(action: {
                             PlaybackStateManager.shared.triggerSort()
                         }) {
                             Image(systemName: "rectangle.stack")
+                                .foregroundStyle(state.themeAccentColor)
                         }
                     }
                 }
@@ -104,6 +137,7 @@ struct MainSwiftUIView: View {
                         showThemePicker = true
                     }) {
                         Image(systemName: "paintpalette")
+                            .foregroundStyle(state.themeAccentColor)
                             .symbolEffect(.bounce, value: themeChangePulse)
                     }
                 }
@@ -126,6 +160,7 @@ struct MainSwiftUIView: View {
                         }
                     } label: {
                         Image(systemName: "gear")
+                            .foregroundStyle(state.themeAccentColor)
                             .symbolEffect(.bounce, value: qualityChangePulse)
                     }
                 }
@@ -144,15 +179,11 @@ struct MainSwiftUIView: View {
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
                                 .submitLabel(.search)
-                                .onChange(of: searchQuery) { _, newValue in
-                                    PlaybackStateManager.shared.updateSearchQuery(newValue)
-                                }
 
                                 Button(action: {
                                     isSearchFieldFocused = false
                                     isSearchActive = false
                                     searchQuery = ""
-                                    PlaybackStateManager.shared.clearSearch()
                                 }) {
                                     Image(systemName: "xmark")
                                         .foregroundStyle(.secondary)
@@ -197,9 +228,8 @@ struct MainSwiftUIView: View {
                                 nativeNavPath = NavigationPath()
                                 showingWebSmartPlaylist = false
                                 isSearchActive = true
-                                selectedTab = "library"
-                                PlaybackStateManager.shared.switchWebTab(tabName: "library")
                             }
+                            Task { await LibraryStore.shared.loadTracksLibrary() }
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
                                 isSearchFieldFocused = true
                             }
@@ -213,9 +243,19 @@ struct MainSwiftUIView: View {
             }
         }
         .tint(state.themeAccentColor)
+        .onAppear {
+            state.applyWindowTint()
+        }
         .ignoresSafeArea(.keyboard)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
+        .onChange(of: state.pendingNativeRoute) { _, route in
+            guard let route else { return }
+            state.pendingNativeRoute = nil
+            isSearchFieldFocused = false
+            showingWebSmartPlaylist = false
+            nativeNavPath.append(route)
+        }
         .onChange(of: state.isInDetailView) { _, isInDetail in
             if isInDetail && state.detailViewType != "playlist" {
                 nativeNavPath = NavigationPath()
@@ -1013,6 +1053,43 @@ struct MiniPlayerHeightPreferenceKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
         value = nextValue()
+    }
+}
+
+struct NativeTintedBackButtonModifier: ViewModifier {
+    private var state: PlaybackStateManager { .shared }
+    @Environment(\.dismiss) private var dismiss
+
+    func body(content: Content) -> some View {
+        content
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .foregroundStyle(state.themeAccentColor)
+                    }
+                }
+            }
+    }
+}
+
+extension View {
+    func nativeTintedBackButton() -> some View {
+        modifier(NativeTintedBackButtonModifier())
+    }
+}
+
+extension UINavigationController: UIGestureRecognizerDelegate {
+    override open func viewDidLoad() {
+        super.viewDidLoad()
+        interactivePopGestureRecognizer?.delegate = self
+    }
+
+    public func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        return viewControllers.count > 1
     }
 }
 

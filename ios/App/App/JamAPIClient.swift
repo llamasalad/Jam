@@ -280,6 +280,21 @@ final class JamAPIClient {
         return URL(string: pic)
     }
 
+    func fetchAlbumReleaseDate(album: String, artist: String?) async throws -> String? {
+        let cleanAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanAlbum.isEmpty else { return nil }
+        var items = [URLQueryItem(name: "album", value: cleanAlbum)]
+        let cleanArtist = (artist ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanArtist.isEmpty {
+            items.append(URLQueryItem(name: "artist", value: cleanArtist))
+        }
+        let req = try makeRequest(path: "/api/album-info", queryItems: items)
+        let data = try await send(req)
+        let dto = try JSONDecoder().decode(AlbumInfoResponseDTO.self, from: data)
+        let raw = (dto.releaseDate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return raw.isEmpty ? nil : raw
+    }
+
     func searchDeezer(query: String, limit: Int = 30) async throws -> [DeezerSearchTrack] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }

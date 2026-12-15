@@ -29,6 +29,84 @@ final class JamImageCache {
         memory.object(forKey: url as NSURL)
     }
 
+    static func extractDominantColor(from image: UIImage) -> Color? {
+        guard let cgImage = image.cgImage else { return nil }
+        let size = 24
+        var pixels = [UInt8](repeating: 0, count: size * size * 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: &pixels,
+            width: size,
+            height: size,
+            bitsPerComponent: 8,
+            bytesPerRow: size * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        ctx.interpolationQuality = .low
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+
+        var bestR: Double = 30
+        var bestG: Double = 30
+        var bestB: Double = 36
+        var bestWeight: Double = -1
+
+        var sumR: Double = 0
+        var sumG: Double = 0
+        var sumB: Double = 0
+        var totalWeight: Double = 0
+
+        for i in stride(from: 0, to: pixels.count, by: 4) {
+            let a = Double(pixels[i + 3]) / 255.0
+            if a < 0.5 { continue }
+            let r = Double(pixels[i])
+            let g = Double(pixels[i + 1])
+            let b = Double(pixels[i + 2])
+
+            let maxC = max(r, max(g, b))
+            let minC = min(r, min(g, b))
+            let sat = maxC > 0 ? (maxC - minC) / maxC : 0
+            let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+
+            if lum < 0.08 || lum > 0.92 { continue }
+            let weight = 0.25 + sat * 2.5
+            sumR += r * weight
+            sumG += g * weight
+            sumB += b * weight
+            totalWeight += weight
+
+            if weight > bestWeight {
+                bestWeight = weight
+                bestR = r
+                bestG = g
+                bestB = b
+            }
+        }
+
+        let r: Double
+        let g: Double
+        let b: Double
+        if totalWeight > 0 {
+            r = (sumR / totalWeight) * 0.65 + bestR * 0.35
+            g = (sumG / totalWeight) * 0.65 + bestG * 0.35
+            b = (sumB / totalWeight) * 0.65 + bestB * 0.35
+        } else {
+            r = bestR
+            g = bestG
+            b = bestB
+        }
+
+        // Darken slightly for comfortable contrast behind white text
+        let lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        let scale = lum > 0.55 ? (0.48 / lum) : 0.78
+        return Color(
+            red: min(max((r * scale) / 255.0, 0), 1),
+            green: min(max((g * scale) / 255.0, 0), 1),
+            blue: min(max((b * scale) / 255.0, 0), 1)
+        )
+    }
+
     func loadImage(from url: URL) async -> UIImage? {
         if let existing = memory.object(forKey: url as NSURL) {
             return existing
@@ -62,6 +140,7 @@ final class JamImageCache {
 
 struct CachedArtworkView<Placeholder: View>: View {
     let url: URL?
+    var onImageLoaded: ((UIImage) -> Void)? = nil
     @ViewBuilder let placeholder: () -> Placeholder
 
     @State private var image: UIImage?
@@ -86,12 +165,16 @@ struct CachedArtworkView<Placeholder: View>: View {
             if let cached = JamImageCache.shared.cachedImage(for: url) {
                 image = cached
                 loadedURL = url
+                onImageLoaded?(cached)
                 return
             }
             let fetched = await JamImageCache.shared.loadImage(from: url)
             if !Task.isCancelled {
                 image = fetched
                 loadedURL = url
+                if let fetched {
+                    onImageLoaded?(fetched)
+                }
             }
         }
     }
@@ -104,10 +187,14 @@ struct CachedArtworkView<Placeholder: View>: View {
 final class LibraryStore {
     static let shared = LibraryStore()
 
+    var tracks: [JamTrack] = []
     var userPlaylists: [JamPlaylist] = []
     var smartPlaylists: [JamPlaylist] = JamPlaylist.smartPlaylists
     var smartMixCoverURLs: [String: URL] = [:]
+    var artistImageURLs: [String: URL] = [:]
+    var albumReleaseDates: [String: String] = [:]
     var playlistTracks: [String: [JamTrack]] = [:]
+    var isLoadingTracks: Bool = false
     var isLoadingPlaylists: Bool = false
     var loadingPlaylistIds: Set<String> = []
     var errorMessage: String?
@@ -119,8 +206,11 @@ final class LibraryStore {
             ?? FileManager.default.temporaryDirectory
         self.cacheDir = base.appendingPathComponent("JamNativeCache", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        loadCachedTracksFromDisk()
         loadCachedPlaylistsFromDisk()
         loadCachedSmartMixCoversFromDisk()
+        loadCachedArtistImagesFromDisk()
+        loadCachedAlbumReleaseDatesFromDisk()
     }
 
     // MARK: - Auth Sync
@@ -134,6 +224,193 @@ final class LibraryStore {
             return true
         }
         return false
+    }
+
+    // MARK: - Full Library Tracks Loading & Queries
+
+    func loadTracksLibrary(force: Bool = false) async {
+        if isLoadingTracks && !force { return }
+        if !force && !tracks.isEmpty { return }
+        guard await ensureAuthToken() else { return }
+
+        isLoadingTracks = true
+        defer { isLoadingTracks = false }
+
+        do {
+            let fetched = try await JamAPIClient.shared.fetchTracks(forceRefresh: force)
+            self.tracks = fetched
+            saveTracksToDisk(fetched)
+        } catch {
+            if tracks.isEmpty {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    func tracks(forAlbum albumName: String, preferredArtist: String? = nil) -> [JamTrack] {
+        let target = albumName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return [] }
+        let matching = tracks.filter {
+            $0.album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == target
+        }
+        if let artist = preferredArtist?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+           !artist.isEmpty {
+            let byArtist = matching.filter {
+                $0.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == artist
+            }
+            if !byArtist.isEmpty { return byArtist }
+        }
+        return matching
+    }
+
+    func tracks(forArtist artistName: String) -> (primary: [JamTrack], featured: [JamTrack]) {
+        let target = artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return ([], []) }
+
+        var primary: [JamTrack] = []
+        var featured: [JamTrack] = []
+
+        for track in tracks {
+            let trackArtist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if trackArtist == target {
+                primary.append(track)
+            } else if trackArtist.contains(target) || track.title.lowercased().contains(target) {
+                featured.append(track)
+            }
+        }
+        return (primary, featured)
+    }
+
+    func albums(forArtist artistName: String) -> [JamAlbumSummary] {
+        let target = artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !target.isEmpty else { return [] }
+
+        var albumMap: [String: (name: String, coverTrack: JamTrack, count: Int)] = [:]
+        for track in tracks {
+            let trackArtist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let albumTrimmed = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trackArtist == target, !albumTrimmed.isEmpty else { continue }
+            let key = albumTrimmed.lowercased()
+            if let existing = albumMap[key] {
+                albumMap[key] = (existing.name, existing.coverTrack, existing.count + 1)
+            } else {
+                albumMap[key] = (albumTrimmed, track, 1)
+            }
+        }
+
+        return albumMap.values
+            .map { JamAlbumSummary(name: $0.name, artist: artistName, coverTrack: $0.coverTrack, songCount: $0.count) }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func searchLibrary(query: String) -> (tracks: [JamTrack], artists: [String], albums: [JamAlbumSummary]) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return ([], [], []) }
+
+        var matchedTracks: [JamTrack] = []
+        var artistSet: [String: String] = [:]
+        var albumMap: [String: (name: String, artist: String, coverTrack: JamTrack, count: Int)] = [:]
+
+        for track in tracks {
+            let titleLower = track.title.lowercased()
+            let artistLower = track.artist.lowercased()
+            let albumLower = track.album.lowercased()
+
+            if titleLower.contains(q) || artistLower.contains(q) || albumLower.contains(q) {
+                matchedTracks.append(track)
+            }
+            if !track.artist.isEmpty && artistLower.contains(q) && artistSet[artistLower] == nil {
+                artistSet[artistLower] = track.artist
+            }
+            if !track.album.isEmpty && (albumLower.contains(q) || artistLower.contains(q)) {
+                let key = "\(artistLower)::\(albumLower)"
+                if let existing = albumMap[key] {
+                    albumMap[key] = (existing.name, existing.artist, existing.coverTrack, existing.count + 1)
+                } else {
+                    albumMap[key] = (track.album, track.artist, track, 1)
+                }
+            }
+        }
+
+        let sortedArtists = artistSet.values.sorted { lhs, rhs in
+            let lStarts = lhs.lowercased().hasPrefix(q)
+            let rStarts = rhs.lowercased().hasPrefix(q)
+            if lStarts != rStarts { return lStarts }
+            return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
+        }
+
+        let sortedAlbums = albumMap.values
+            .map { JamAlbumSummary(name: $0.name, artist: $0.artist, coverTrack: $0.coverTrack, songCount: $0.count) }
+            .sorted { lhs, rhs in
+                let lStarts = lhs.name.lowercased().hasPrefix(q)
+                let rStarts = rhs.name.lowercased().hasPrefix(q)
+                if lStarts != rStarts { return lStarts }
+                return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
+            }
+
+        return (matchedTracks, Array(sortedArtists.prefix(12)), Array(sortedAlbums.prefix(12)))
+    }
+
+    func artistImageURL(for artistName: String) -> URL? {
+        artistImageURLs[artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
+    }
+
+    func loadArtistImage(for artistName: String) async -> URL? {
+        let key = artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !key.isEmpty else { return nil }
+        if let existing = artistImageURLs[key] { return existing }
+        guard await ensureAuthToken() else { return nil }
+
+        if let url = try? await JamAPIClient.shared.fetchArtistImageURL(name: artistName) {
+            artistImageURLs[key] = url
+            saveArtistImagesToDisk(artistImageURLs)
+            return url
+        }
+        return nil
+    }
+
+    func formattedReleaseDate(forAlbum album: String, artist: String?) -> String? {
+        let key = albumReleaseCacheKey(album: album, artist: artist)
+        guard let raw = albumReleaseDates[key], !raw.isEmpty else { return nil }
+        return Self.formatReleaseDate(raw)
+    }
+
+    func loadAlbumReleaseDate(album: String, artist: String?) async {
+        let key = albumReleaseCacheKey(album: album, artist: artist)
+        if albumReleaseDates[key] != nil { return }
+        guard await ensureAuthToken() else { return }
+
+        if let raw = try? await JamAPIClient.shared.fetchAlbumReleaseDate(album: album, artist: artist) {
+            albumReleaseDates[key] = raw
+            saveAlbumReleaseDatesToDisk(albumReleaseDates)
+        }
+    }
+
+    private func albumReleaseCacheKey(album: String, artist: String?) -> String {
+        "\((artist ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased())::\(album.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())"
+    }
+
+    static func formatReleaseDate(_ rawDate: String) -> String {
+        let trimmed = rawDate.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = trimmed.split(separator: "-")
+        guard let yearStr = parts.first, let year = Int(yearStr), year > 0 else { return trimmed }
+        if parts.count < 2 { return String(year) }
+        guard let month = Int(parts[1]), (1...12).contains(month) else { return String(year) }
+        let day = parts.count >= 3 ? Int(parts[2]) : nil
+
+        var comps = DateComponents()
+        comps.calendar = Calendar(identifier: .gregorian)
+        comps.timeZone = TimeZone(secondsFromGMT: 0)
+        comps.year = year
+        comps.month = month
+        comps.day = (day != nil && (1...31).contains(day!)) ? day! : 1
+        guard let date = comps.date else { return String(year) }
+
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(secondsFromGMT: 0)
+        fmt.dateFormat = (day != nil && (1...31).contains(day!)) ? "MMM d, yyyy" : "MMM yyyy"
+        return fmt.string(from: date)
     }
 
     // MARK: - Playlists Loading
@@ -336,6 +613,9 @@ final class LibraryStore {
     }
 
     private func updateTrackStarred(trackId: String, starred: Bool) {
+        for i in tracks.indices where tracks[i].id == trackId {
+            tracks[i].starred = starred
+        }
         for (pid, list) in playlistTracks {
             var updated = list
             var changed = false
@@ -349,12 +629,68 @@ final class LibraryStore {
         }
     }
 
+    private var tracksCacheFile: URL {
+        cacheDir.appendingPathComponent("tracks.json")
+    }
+
     private var playlistsCacheFile: URL {
         cacheDir.appendingPathComponent("playlists.json")
     }
 
     private var smartMixCoversCacheFile: URL {
         cacheDir.appendingPathComponent("smart_mix_covers.json")
+    }
+
+    private var artistImagesCacheFile: URL {
+        cacheDir.appendingPathComponent("artist_images.json")
+    }
+
+    private var albumReleaseDatesCacheFile: URL {
+        cacheDir.appendingPathComponent("album_release_dates.json")
+    }
+
+    private func loadCachedTracksFromDisk() {
+        guard let data = try? Data(contentsOf: tracksCacheFile),
+              let decoded = try? JSONDecoder().decode([JamTrack].self, from: data) else {
+            return
+        }
+        self.tracks = decoded
+    }
+
+    private func saveTracksToDisk(_ items: [JamTrack]) {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        try? data.write(to: tracksCacheFile, options: .atomic)
+    }
+
+    private func loadCachedArtistImagesFromDisk() {
+        guard let data = try? Data(contentsOf: artistImagesCacheFile),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return
+        }
+        var map: [String: URL] = [:]
+        for (k, v) in decoded {
+            if let url = URL(string: v) { map[k] = url }
+        }
+        self.artistImageURLs = map
+    }
+
+    private func saveArtistImagesToDisk(_ map: [String: URL]) {
+        let raw = map.mapValues(\.absoluteString)
+        guard let data = try? JSONEncoder().encode(raw) else { return }
+        try? data.write(to: artistImagesCacheFile, options: .atomic)
+    }
+
+    private func loadCachedAlbumReleaseDatesFromDisk() {
+        guard let data = try? Data(contentsOf: albumReleaseDatesCacheFile),
+              let decoded = try? JSONDecoder().decode([String: String].self, from: data) else {
+            return
+        }
+        self.albumReleaseDates = decoded
+    }
+
+    private func saveAlbumReleaseDatesToDisk(_ map: [String: String]) {
+        guard let data = try? JSONEncoder().encode(map) else { return }
+        try? data.write(to: albumReleaseDatesCacheFile, options: .atomic)
     }
 
     private func loadCachedPlaylistsFromDisk() {

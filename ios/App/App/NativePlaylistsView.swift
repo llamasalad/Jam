@@ -54,6 +54,7 @@ struct NativePlaylistsView: View {
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                             .contextMenu {
                                 Button {
@@ -67,6 +68,7 @@ struct NativePlaylistsView: View {
                                 } label: {
                                     Label("Delete Playlist", systemImage: "trash")
                                 }
+                                .tint(.red)
                             }
                     }
                 }
@@ -151,6 +153,7 @@ struct NativePlaylistsView: View {
                     Task { await store.deletePlaylist(id: pl.id) }
                 }
             }
+            .tint(.red)
             Button("Cancel", role: .cancel) { playlistToDelete = nil }
         }
     }
@@ -247,7 +250,7 @@ private struct SmartMixCoverView: View {
 struct NativePlaylistDetailView: View {
     let playlist: JamPlaylist
     @Binding var showExpandedPlayer: Bool
-    let onNavigateToWebDetail: () -> Void
+    let onNavigate: (JamNativeRoute) -> Void
 
     private var store: LibraryStore { .shared }
     private var playback: PlaybackStateManager { .shared }
@@ -328,6 +331,7 @@ struct NativePlaylistDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .nativeTintedBackButton()
         .toolbar {
             if !livePlaylist.isSmart {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -343,8 +347,10 @@ struct NativePlaylistDetailView: View {
                         } label: {
                             Label("Delete Playlist", systemImage: "trash")
                         }
+                        .tint(.red)
                     } label: {
                         Image(systemName: "ellipsis.circle")
+                            .foregroundStyle(playback.themeAccentColor)
                     }
                 }
             }
@@ -370,6 +376,7 @@ struct NativePlaylistDetailView: View {
                     dismiss()
                 }
             }
+            .tint(.red)
             Button("Cancel", role: .cancel) {}
         }
         .sheet(isPresented: $showDeezerSearch) {
@@ -415,12 +422,10 @@ struct NativePlaylistDetailView: View {
                             _ = Task { await store.toggleStar(for: track, in: playlist.id) }
                         },
                         onGoToArtist: {
-                            onNavigateToWebDetail()
-                            playback.openArtistDetail(named: track.artist)
+                            onNavigate(.artist(JamArtistRoute(name: track.artist)))
                         },
                         onGoToAlbum: {
-                            onNavigateToWebDetail()
-                            playback.openAlbumDetail(named: track.album)
+                            onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
                         },
                         onRemove: removeAction(for: track, at: index)
                     )

@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import Capacitor
 import Combine
 import WebKit
@@ -134,6 +135,19 @@ final class PlaybackStateManager {
     var currentTheme: String = UserDefaults.standard.string(forKey: "jam_native_theme") ?? "default" {
         didSet {
             UserDefaults.standard.set(currentTheme, forKey: "jam_native_theme")
+            applyWindowTint()
+        }
+    }
+    var pendingNativeRoute: JamNativeRoute? = nil
+
+    func applyWindowTint() {
+        let uiColor = UIColor(activeTheme.accent)
+        UINavigationBar.appearance().tintColor = uiColor
+        for scene in UIApplication.shared.connectedScenes {
+            guard let windowScene = scene as? UIWindowScene else { continue }
+            for window in windowScene.windows {
+                window.tintColor = uiColor
+            }
         }
     }
 
@@ -304,37 +318,23 @@ final class PlaybackStateManager {
     }
 
     func openAlbumDetail() {
-        openAlbumDetail(named: album)
+        guard !album.isEmpty else { return }
+        pendingNativeRoute = .album(JamAlbumRoute(name: album, artist: artist.isEmpty ? nil : artist))
     }
 
-    func openAlbumDetail(named albumName: String) {
-        if !albumName.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: [albumName]),
-           let json = String(data: data, encoding: .utf8) {
-            evaluateJS("""
-                (function(){
-                    var args = \(json);
-                    if(typeof window.openAlbumDetail==='function')window.openAlbumDetail(args[0]);
-                })()
-            """)
-        }
+    func openAlbumDetail(named albumName: String, artist: String? = nil) {
+        guard !albumName.isEmpty else { return }
+        pendingNativeRoute = .album(JamAlbumRoute(name: albumName, artist: artist))
     }
 
     func openArtistDetail() {
-        openArtistDetail(named: artist)
+        guard !artist.isEmpty else { return }
+        pendingNativeRoute = .artist(JamArtistRoute(name: artist))
     }
 
     func openArtistDetail(named artistName: String) {
-        if !artistName.isEmpty,
-           let data = try? JSONSerialization.data(withJSONObject: [artistName]),
-           let json = String(data: data, encoding: .utf8) {
-            evaluateJS("""
-                (function(){
-                    var args = \(json);
-                    if(typeof window.openArtistDetail==='function')window.openArtistDetail(args[0]);
-                })()
-            """)
-        }
+        guard !artistName.isEmpty else { return }
+        pendingNativeRoute = .artist(JamArtistRoute(name: artistName))
     }
 
     func fetchAuthTokenFromWebView() async -> String? {
