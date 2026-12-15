@@ -34,7 +34,7 @@ struct TrackRowView: View {
                     HStack(spacing: 6) {
                         Text(track.title.isEmpty ? "Untitled" : track.title)
                             .font(.body.weight(.medium))
-                            .foregroundStyle(isActive ? playback.themeAccentColor : .primary)
+                            .foregroundStyle(isActive ? playback.themeAccentColor : Color.primary)
                             .lineLimit(1)
 
                         if isActive {

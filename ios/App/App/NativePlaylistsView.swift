@@ -316,57 +316,7 @@ struct NativePlaylistDetailView: View {
                 }
             }
 
-            Section {
-                if isLoading {
-                    HStack {
-                        Spacer()
-                        ProgressView()
-                            .padding(.vertical, 32)
-                        Spacer()
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                } else if filteredTracks.isEmpty {
-                    Text(tracks.isEmpty ? "No songs in this playlist" : "No matching songs")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 32)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(Array(filteredTracks.enumerated()), id: \.offset) { index, track in
-                        TrackRowView(
-                            track: track,
-                            isActive: playback.currentTrackId == track.id,
-                            isPlaying: playback.isPlaying,
-                            showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
-                            onTap: {
-                                playTrack(track)
-                            },
-                            onAddToQueue: {
-                                playback.addTrackToQueue(id: track.id)
-                            },
-                            onToggleStar: {
-                                Task { await store.toggleStar(for: track, in: playlist.id) }
-                            },
-                            onGoToArtist: {
-                                onNavigateToWebDetail()
-                                playback.openArtistDetail(named: track.artist)
-                            },
-                            onGoToAlbum: {
-                                onNavigateToWebDetail()
-                                playback.openAlbumDetail(named: track.album)
-                            },
-                            onRemove: isWishlist ? {
-                                Task { await store.removeFromWishlist(id: track.id) }
-                            } : (!playlist.isSmart && filterText.isEmpty ? {
-                                Task { await store.removeTrack(at: index, from: playlist.id) }
-                            } : nil)
-                        )
-                    }
-                }
-            }
+            tracksSection
         }
         .listStyle(.plain)
         .safeAreaInset(edge: .bottom) {
@@ -426,6 +376,71 @@ struct NativePlaylistDetailView: View {
             DeezerSearchSheetView()
                 .tint(playback.themeAccentColor)
         }
+    }
+
+    @ViewBuilder
+    private var tracksSection: some View {
+        Section {
+            if isLoading {
+                HStack {
+                    Spacer()
+                    ProgressView()
+                        .padding(.vertical, 32)
+                    Spacer()
+                }
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else if filteredTracks.isEmpty {
+                Text(tracks.isEmpty ? "No songs in this playlist" : "No matching songs")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 32)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            } else {
+                ForEach(Array(filteredTracks.enumerated()), id: \.offset) { index, track in
+                    TrackRowView(
+                        track: track,
+                        isActive: playback.currentTrackId == track.id,
+                        isPlaying: playback.isPlaying,
+                        showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
+                        onTap: {
+                            playTrack(track)
+                        },
+                        onAddToQueue: {
+                            playback.addTrackToQueue(id: track.id)
+                        },
+                        onToggleStar: {
+                            _ = Task { await store.toggleStar(for: track, in: playlist.id) }
+                        },
+                        onGoToArtist: {
+                            onNavigateToWebDetail()
+                            playback.openArtistDetail(named: track.artist)
+                        },
+                        onGoToAlbum: {
+                            onNavigateToWebDetail()
+                            playback.openAlbumDetail(named: track.album)
+                        },
+                        onRemove: removeAction(for: track, at: index)
+                    )
+                }
+            }
+        }
+    }
+
+    private func removeAction(for track: JamTrack, at index: Int) -> (() -> Void)? {
+        if isWishlist {
+            return {
+                _ = Task { await store.removeFromWishlist(id: track.id) }
+            }
+        }
+        if !playlist.isSmart && filterText.isEmpty {
+            return {
+                _ = Task { await store.removeTrack(at: index, from: playlist.id) }
+            }
+        }
+        return nil
     }
 
     private var headerView: some View {
@@ -676,7 +691,7 @@ private struct DeezerSearchSheetView: View {
                                 } label: {
                                     Image(systemName: wishlisted ? "bookmark.fill" : "bookmark")
                                         .font(.title3)
-                                        .foregroundStyle(wishlisted ? playback.themeAccentColor : .secondary)
+                                        .foregroundStyle(wishlisted ? playback.themeAccentColor : Color.secondary)
                                         .frame(width: 36, height: 36)
                                 }
                                 .buttonStyle(.plain)
