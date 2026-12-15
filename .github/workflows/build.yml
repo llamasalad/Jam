@@ -1,22 +1,17 @@
-name: Build Capacitor iOS App
+name: Build iOS App
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
     paths:
       - 'ios/**'
       - 'assets/**'
-      - 'capacitor.config.json'
-      - 'package.json'
-      - 'package-lock.json'
   pull_request:
     branches: [ main ]
     paths:
       - 'ios/**'
       - 'assets/**'
-      - 'capacitor.config.json'
-      - 'package.json'
-      - 'package-lock.json'
 
 jobs:
   build-ios:
@@ -25,15 +20,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 'latest'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Show Xcode versions
         run: |
@@ -47,47 +33,23 @@ jobs:
           echo "Selecting $LATEST_XCODE"
           sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
 
-      - name: Sync Capacitor
-        run: npx cap sync ios
-
-      - name: Fix generated Package.swift
-        run: |
-          SWIFT_VER=$(swift --version | sed -n 's/.*Swift version \([0-9]*\.[0-9]*\).*/\1/p')
-          sed -i '' "s/swift-tools-version: .*/swift-tools-version: $SWIFT_VER/" ios/App/CapApp-SPM/Package.swift
-
       - name: Verify toolchain
         run: |
           xcodebuild -version
           swift --version
-          head -10 ios/App/CapApp-SPM/Package.swift
 
       - name: Build app
         run: |
-          if [ -d "ios/App/App.xcworkspace" ]; then
-            echo "Building using xcworkspace..."
-            xcodebuild \
-              -workspace ios/App/App.xcworkspace \
-              -scheme App \
-              -configuration Release \
-              -sdk iphoneos \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              clean build
-          else
-            echo "Building using xcodeproj..."
-            xcodebuild \
-              -project ios/App/App.xcodeproj \
-              -scheme App \
-              -configuration Release \
-              -sdk iphoneos \
-              -derivedDataPath build \
-              CODE_SIGNING_ALLOWED=NO \
-              CODE_SIGNING_REQUIRED=NO \
-              CODE_SIGN_IDENTITY="" \
-              clean build
-          fi
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build
 
       - name: Package IPA
         run: |

@@ -7,13 +7,9 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		2FAD9763203C412B000D30F8 /* config.xml in Resources */ = {isa = PBXBuildFile; fileRef = 2FAD9762203C412B000D30F8 /* config.xml */; };
-		4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */ = {isa = PBXBuildFile; productRef = 4D22ABE82AF431CB00220026 /* CapApp-SPM */; };
-		50379B232058CBB4000EE86E /* capacitor.config.json in Resources */ = {isa = PBXBuildFile; fileRef = 50379B222058CBB4000EE86E /* capacitor.config.json */; };
 		504EC3081FED79650016851F /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 504EC3071FED79650016851F /* AppDelegate.swift */; };
 		AA4EC3081FED79650016851F /* MainSwiftUIView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA4EC3071FED79650016851F /* MainSwiftUIView.swift */; };
 		CC4EC3081FED79650016851F /* PlaybackStateManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC4EC3071FED79650016851F /* PlaybackStateManager.swift */; };
-		DD4EC3081FED79650016851F /* CapacitorWebViewRepresentable.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */; };
 		EE4EC3081FED79650016851F /* LoopedVideoPlayerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */; };
 		F14EC3081FED79650016851F /* JamModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14EC3071FED79650016851F /* JamModels.swift */; };
 		F24EC3081FED79650016851F /* JamAPIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F24EC3071FED79650016851F /* JamAPIClient.swift */; };
@@ -26,17 +22,13 @@
 		F94EC3081FED79650016851F /* NativeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94EC3071FED79650016851F /* NativeAudioEngine.swift */; };
 		FA4EC3081FED79650016851F /* NativeAuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA4EC3071FED79650016851F /* NativeAuthView.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
-		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		2FAD9762203C412B000D30F8 /* config.xml */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = config.xml; sourceTree = "<group>"; };
-		50379B222058CBB4000EE86E /* capacitor.config.json */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.json; path = capacitor.config.json; sourceTree = "<group>"; };
 		504EC3041FED79650016851F /* App.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = App.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		504EC3071FED79650016851F /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		AA4EC3071FED79650016851F /* MainSwiftUIView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainSwiftUIView.swift; sourceTree = "<group>"; };
 		CC4EC3071FED79650016851F /* PlaybackStateManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackStateManager.swift; sourceTree = "<group>"; };
-		DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapacitorWebViewRepresentable.swift; sourceTree = "<group>"; };
 		EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopedVideoPlayerView.swift; sourceTree = "<group>"; };
 		F14EC3071FED79650016851F /* JamModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JamModels.swift; sourceTree = "<group>"; };
 		F24EC3071FED79650016851F /* JamAPIClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JamAPIClient.swift; sourceTree = "<group>"; };
@@ -50,8 +42,6 @@
 		FA4EC3071FED79650016851F /* NativeAuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthView.swift; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
-		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -59,7 +49,6 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -69,7 +58,6 @@
 		504EC2FB1FED79650016851F = {
 			isa = PBXGroup;
 			children = (
-				958DCC722DB07C7200EA8C5F /* debug.xcconfig */,
 				504EC3061FED79650016851F /* App */,
 				504EC3051FED79650016851F /* Products */,
 			);
@@ -86,11 +74,9 @@
 		504EC3061FED79650016851F /* App */ = {
 			isa = PBXGroup;
 			children = (
-				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				AA4EC3071FED79650016851F /* MainSwiftUIView.swift */,
 				CC4EC3071FED79650016851F /* PlaybackStateManager.swift */,
-				DD4EC3071FED79650016851F /* CapacitorWebViewRepresentable.swift */,
 				EE4EC3071FED79650016851F /* LoopedVideoPlayerView.swift */,
 				F14EC3071FED79650016851F /* JamModels.swift */,
 				F24EC3071FED79650016851F /* JamAPIClient.swift */,
@@ -104,8 +90,6 @@
 				FA4EC3071FED79650016851F /* NativeAuthView.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3131FED79650016851F /* Info.plist */,
-				2FAD9762203C412B000D30F8 /* config.xml */,
-				50B271D01FEDC1A000F3C39B /* public */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -126,9 +110,6 @@
 			dependencies = (
 			);
 			name = App;
-			packageProductDependencies = (
-				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
-			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
 			productType = "com.apple.product-type.application";
@@ -158,9 +139,6 @@
 				Base,
 			);
 			mainGroup = 504EC2FB1FED79650016851F;
-			packageReferences = (
-				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
-			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
@@ -175,10 +153,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				50B271D11FEDC1A000F3C39B /* public in Resources */,
 				504EC30F1FED79650016851F /* Assets.xcassets in Resources */,
-				50379B232058CBB4000EE86E /* capacitor.config.json in Resources */,
-				2FAD9763203C412B000D30F8 /* config.xml in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -192,7 +167,6 @@
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				AA4EC3081FED79650016851F /* MainSwiftUIView.swift in Sources */,
 				CC4EC3081FED79650016851F /* PlaybackStateManager.swift in Sources */,
-				DD4EC3081FED79650016851F /* CapacitorWebViewRepresentable.swift in Sources */,
 				EE4EC3081FED79650016851F /* LoopedVideoPlayerView.swift in Sources */,
 				F14EC3081FED79650016851F /* JamModels.swift in Sources */,
 				F24EC3081FED79650016851F /* JamAPIClient.swift in Sources */,
@@ -213,7 +187,6 @@
 /* Begin XCBuildConfiguration section */
 		504EC3141FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -326,7 +299,6 @@
 		};
 		504EC3171FED79650016851F /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = 958DCC722DB07C7200EA8C5F /* debug.xcconfig */;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
@@ -340,7 +312,6 @@
 					"@executable_path/Frameworks",
 				);
 				MARKETING_VERSION = 1.0;
-				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = jam.native;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
@@ -394,21 +365,6 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
-
-/* Begin XCLocalSwiftPackageReference section */
-		D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */ = {
-			isa = XCLocalSwiftPackageReference;
-			relativePath = "CapApp-SPM";
-		};
-/* End XCLocalSwiftPackageReference section */
-
-/* Begin XCSwiftPackageProductDependency section */
-		4D22ABE82AF431CB00220026 /* CapApp-SPM */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */;
-			productName = "CapApp-SPM";
-		};
-/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 504EC2FC1FED79650016851F /* Project object */;
 }

@@ -51,9 +51,6 @@ struct MainSwiftUIView: View {
                     NativePlaylistsView(
                         onSelectPlaylist: { playlist in
                             nativeNavPath.append(JamNativeRoute.playlist(playlist))
-                        },
-                        onOpenWebSmartPlaylist: { playlist in
-                            nativeNavPath.append(JamNativeRoute.playlist(playlist))
                         }
                     )
                     .background(Color(.systemBackground))
@@ -237,23 +234,8 @@ struct MainSwiftUIView: View {
                     .matchedTransitionSource(id: "expandedPlayer", in: playerNamespace)
                     .padding(.horizontal, 12)
                     .padding(.bottom, nativeNavPath.isEmpty ? 64 : 8)
-                    .background(GeometryReader { geo in
-                        Color.clear.preference(key: MiniPlayerHeightPreferenceKey.self, value: geo.size.height)
-                    })
                     .transition(.move(edge: .bottom).combined(with: .opacity))
-            } else {
-                Color.clear.frame(height: 0)
-                    .preference(key: MiniPlayerHeightPreferenceKey.self, value: 0)
             }
-        }
-        .onPreferenceChange(MiniPlayerHeightPreferenceKey.self) { height in
-            let bottomSafeArea = (UIApplication.shared.connectedScenes
-                .compactMap { $0 as? UIWindowScene }
-                .first?.windows.first { $0.isKeyWindow }?
-                .safeAreaInsets.bottom) ?? 0
-            let bottomBarHeight: CGFloat = 120 + bottomSafeArea
-            let totalInset = height > 0 ? height + bottomBarHeight : bottomBarHeight
-            PlaybackStateManager.shared.updateMiniPlayerHeight(totalInset)
         }
         .ignoresSafeArea(.keyboard)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
@@ -426,6 +408,7 @@ struct ExpandedPlayerView: View {
                 .padding()
                 .sheet(isPresented: $showQueue) {
                     QueueView()
+                        .presentationDragIndicator(.visible)
                 }
             }
             .padding(.top, 50)
@@ -875,12 +858,20 @@ struct QueueView: View {
 
     var body: some View {
         ZStack {
-            BlurredBackgroundView(url: state.coverUrl)
+            Color(.systemBackground)
+                .ignoresSafeArea()
 
-            VStack {
-                HStack {
-                    Text("Up Next")
-                        .font(.title2.bold())
+            VStack(spacing: 0) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Up Next")
+                            .font(.title3.bold())
+                        if !state.queue.isEmpty {
+                            Text("\(state.queue.count) \(state.queue.count == 1 ? "song" : "songs")")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Spacer()
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
@@ -889,94 +880,144 @@ struct QueueView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding()
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                .padding(.bottom, 10)
+
                 ScrollViewReader { proxy in
                     List {
-                    if state.queue.isEmpty {
-                        Text("Queue is empty")
-                            .foregroundStyle(.secondary)
-                            .padding(.top, 40)
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                    } else {
-                        ForEach(Array(state.queue.enumerated()), id: \.offset) { index, item in
-                            let isPlaying = index == state.queueIndex
-                            HStack(spacing: 6) {
-                                if isPlaying {
-                                    Image(systemName: "waveform")
-                                        .symbolEffect(.breathe, options: .repeating, isActive: state.isPlaying)
-                                        .foregroundStyle(.white)
-                                        .frame(width: 24)
-                                } else {
-                                    Button(action: {
+                        if state.queue.isEmpty {
+                            Text("Queue is empty")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                                .padding(.top, 48)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } else {
+                            ForEach(Array(state.queue.enumerated()), id: \.offset) { index, item in
+                                let isActive = index == state.queueIndex
+                                QueueRowView(
+                                    title: (item["title"] as? String) ?? "Unknown",
+                                    artist: (item["artist"] as? String) ?? "",
+                                    coverUrl: (item["coverUrl"] as? String) ?? "",
+                                    isActive: isActive,
+                                    isPlaying: state.isPlaying,
+                                    accentColor: state.themeAccentColor,
+                                    onTap: {
+                                        state.playQueueItem(at: index)
+                                    },
+                                    onRemove: {
                                         state.removeQueueItem(at: index)
-                                    }) {
-                                        Image(systemName: "xmark")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 24, height: 24)
-                                            .contentShape(Rectangle())
                                     }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel("Remove from queue")
-                                }
-                                
-                                HStack(spacing: 6) {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item["title"] as? String ?? "Unknown")
-                                            .font(.body)
-                                            .fontWeight(isPlaying ? .semibold : .regular)
-                                            .foregroundStyle(.primary)
-                                            .opacity(isPlaying ? 1.0 : 0.8)
-                                            .lineLimit(1)
-                                        
-                                        Text(item["artist"] as? String ?? "Unknown")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer()
-                                }
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    state.playQueueItem(at: index)
+                                )
+                                .id(index)
+                                .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 6))
+                                .listRowBackground(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(isActive ? Color.primary.opacity(0.09) : Color.clear)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 2)
+                                )
+                                .listRowSeparator(.hidden)
+                            }
+                            .onMove { source, destination in
+                                state.moveQueueItem(from: source, to: destination)
+                            }
+                            .deleteDisabled(true)
+                        }
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                    .environment(\.editMode, .constant(.active))
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                            if state.queueIndex >= 0 && state.queueIndex < state.queue.count {
+                                withAnimation {
+                                    proxy.scrollTo(state.queueIndex, anchor: .center)
                                 }
                             }
-                            .id(index)
-                            .padding(.horizontal)
-                            .padding(.vertical, 4)
-                            .glassEffect(isPlaying ? .regular.tint(.white.opacity(0.1)) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
                         }
-                        .onMove { source, destination in
-                            state.moveQueueItem(from: source, to: destination)
-                        }
-                        .deleteDisabled(true)
                     }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                .environment(\.editMode, .constant(.active))
-                .onAppear {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                        if state.queueIndex >= 0 && state.queueIndex < state.queue.count {
+                    .onChange(of: state.queueIndex) { _, newIndex in
+                        if newIndex >= 0 && newIndex < state.queue.count {
                             withAnimation {
-                                proxy.scrollTo(state.queueIndex, anchor: .center)
+                                proxy.scrollTo(newIndex, anchor: .center)
                             }
                         }
                     }
-                }
-                .onChange(of: state.queueIndex) { _, newIndex in
-                    if newIndex >= 0 && newIndex < state.queue.count {
-                        withAnimation {
-                            proxy.scrollTo(newIndex, anchor: .center)
-                        }
-                    }
-                }
                 }
             }
         }
+    }
+}
+
+private struct QueueRowView: View {
+    let title: String
+    let artist: String
+    let coverUrl: String
+    let isActive: Bool
+    let isPlaying: Bool
+    let accentColor: Color
+    let onTap: () -> Void
+    let onRemove: () -> Void
+
+    private var artworkURL: URL? {
+        coverUrl.isEmpty ? nil : URL(string: coverUrl)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 12) {
+                CachedArtworkView(url: artworkURL) {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(Color(.tertiarySystemFill))
+                        .overlay(
+                            Image(systemName: "music.note")
+                                .font(.system(size: 15, weight: .medium))
+                                .foregroundStyle(.secondary)
+                        )
+                }
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(title.isEmpty ? "Untitled" : title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isActive ? accentColor : Color.primary)
+                            .lineLimit(1)
+
+                        if isActive {
+                            NativeMusicBarsView(isPlaying: isPlaying)
+                        }
+                    }
+
+                    if !artist.isEmpty {
+                        Text(artist)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTap)
+
+            if !isActive {
+                Button(action: onRemove) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove from queue")
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -1052,13 +1093,6 @@ struct BlurredBackgroundView: View {
         .overlay(Color.black.opacity(0.6))
         .blur(radius: 40)
         .ignoresSafeArea()
-    }
-}
-
-struct MiniPlayerHeightPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
     }
 }
 

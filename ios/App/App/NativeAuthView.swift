@@ -19,10 +19,6 @@ struct NativeAuthView: View {
                 Spacer()
 
                 VStack(spacing: 10) {
-                    Image(systemName: "waveform.circle.fill")
-                        .font(.system(size: 64))
-                        .foregroundStyle(state.themeAccentColor)
-
                     Text("Jam!")
                         .font(.largeTitle.bold())
 

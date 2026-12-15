@@ -1,8 +1,5 @@
 import SwiftUI
 import UIKit
-import Capacitor
-import Combine
-import WebKit
 import Observation
 
 typealias KeyPath<Root, Value> = Swift.KeyPath<Root, Value>
@@ -150,10 +147,6 @@ final class PlaybackStateManager {
         }
     }
 
-    var isInDetailView: Bool = false
-    var detailViewTitle: String = ""
-    var detailViewType: String = ""
-
     // MARK: - Lyrics State
 
     var currentLyric: String = ""
@@ -177,9 +170,6 @@ final class PlaybackStateManager {
     @ObservationIgnored private var lastPreloadKey: String? = nil
     @ObservationIgnored private var hasRestoredQueue: Bool = false
     @ObservationIgnored private var preloadRetryTask: Task<Void, Never>? = nil
-
-    @ObservationIgnored weak var webViewController: CAPBridgeViewController?
-    @ObservationIgnored weak var audioPlayerPlugin: CAPPlugin?
 
     private var engine: NativeAudioEngine { .shared }
 
@@ -984,26 +974,5 @@ final class PlaybackStateManager {
     func openArtistDetail(named artistName: String) {
         guard !artistName.isEmpty else { return }
         pendingNativeRoute = .artist(JamArtistRoute(name: artistName))
-    }
-
-    // MARK: - Legacy WebView Bridge Compatibility Helpers
-
-    func switchWebTab(tabName: String) {}
-    func updateSearchQuery(_ query: String) {}
-    func clearSearch() {}
-    func triggerSort() {}
-    func showWebThemeMenu() {}
-    func navigateBack() {}
-    func updateMiniPlayerHeight(_ height: CGFloat) {}
-    func reapplyInset() {}
-    func openWebSmartPlaylist(id: String) {}
-    func refreshWebPlaylists() {}
-
-    func fetchAuthTokenFromWebView() async -> String? { nil }
-    func fetchRecentlyPlayedIdsFromWebView() async -> [String] { [] }
-    func fetchSmartMixCoversFromWebView() async -> [String: String] { [:] }
-
-    func evaluateJS(_ js: String) {
-        webViewController?.webView?.evaluateJavaScript(js, completionHandler: nil)
     }
 }

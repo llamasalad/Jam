@@ -94,10 +94,6 @@ struct JamPlaylist: Identifiable, Codable, Hashable {
         }
     }
 
-    var supportsNativeDetail: Bool {
-        true
-    }
-
     var showsTrackCount: Bool {
         !isSmart || id == "smart:favorites" || id == "smart:wishlist"
     }

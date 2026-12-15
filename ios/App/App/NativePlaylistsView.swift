@@ -6,7 +6,6 @@ struct NativePlaylistsView: View {
     private var playback: PlaybackStateManager { .shared }
 
     let onSelectPlaylist: (JamPlaylist) -> Void
-    let onOpenWebSmartPlaylist: (JamPlaylist) -> Void
 
     @State private var showCreateAlert = false
     @State private var newPlaylistName = ""
@@ -93,11 +92,7 @@ struct NativePlaylistsView: View {
                     PlaylistRowView(playlist: playlist)
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if playlist.supportsNativeDetail {
-                                onSelectPlaylist(playlist)
-                            } else {
-                                onOpenWebSmartPlaylist(playlist)
-                            }
+                            onSelectPlaylist(playlist)
                         }
                         .listRowBackground(Color.clear)
                 }

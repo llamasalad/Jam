@@ -243,11 +243,7 @@ final class LibraryStore {
             hasAuthToken = true
             return true
         }
-        if let token = await PlaybackStateManager.shared.fetchAuthTokenFromWebView(), !token.isEmpty {
-            JamAPIClient.shared.authToken = token
-            hasAuthToken = true
-            return true
-        }
+        hasAuthToken = false
         return false
     }
 
@@ -290,21 +286,9 @@ final class LibraryStore {
 
     func loadRecentlyPlayed() async {
         guard !tracks.isEmpty else { return }
-        let webIds = await PlaybackStateManager.shared.fetchRecentlyPlayedIdsFromWebView()
         let savedIds = UserDefaults.standard.stringArray(forKey: "jam_native_recent_ids") ?? []
-        var merged: [String] = []
-        var seen = Set<String>()
-        for id in (webIds + savedIds) {
-            if !seen.contains(id) {
-                seen.insert(id)
-                merged.append(id)
-            }
-        }
-        if !merged.isEmpty {
-            UserDefaults.standard.set(Array(merged.prefix(50)), forKey: "jam_native_recent_ids")
-        }
         let map = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let resolved = merged.compactMap { map[$0] }
+        let resolved = savedIds.compactMap { map[$0] }
         recentlyPlayedTracks = resolved
         playlistTracks["smart:recent"] = resolved
     }
@@ -718,7 +702,6 @@ final class LibraryStore {
             }
         }
 
-        await loadSmartMixCovers()
         await preloadUserPlaylistTracks(force: force)
     }
 
@@ -760,7 +743,6 @@ final class LibraryStore {
         do {
             try await JamAPIClient.shared.addTrackToPlaylist(playlistId: playlistId, trackId: track.id)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            PlaybackStateManager.shared.refreshWebPlaylists()
         } catch {
             playlistTracks[playlistId]?.removeAll { $0.id == track.id }
             if let idx = userPlaylists.firstIndex(where: { $0.id == playlistId }) {
@@ -768,28 +750,6 @@ final class LibraryStore {
                 savePlaylistsToDisk(userPlaylists)
             }
             errorMessage = error.localizedDescription
-        }
-    }
-
-    func loadSmartMixCovers() async {
-        let rawMap = await PlaybackStateManager.shared.fetchSmartMixCoversFromWebView()
-        guard !rawMap.isEmpty else { return }
-
-        var updated = smartMixCoverURLs
-        for (plId, value) in rawMap {
-            if value.hasPrefix("http"), let url = URL(string: value) {
-                updated[plId] = url
-            } else if value.hasPrefix("artist:") {
-                let artistName = String(value.dropFirst("artist:".count))
-                if let url = try? await JamAPIClient.shared.fetchArtistImageURL(name: artistName) {
-                    updated[plId] = url
-                }
-            }
-        }
-
-        if updated != smartMixCoverURLs {
-            smartMixCoverURLs = updated
-            saveSmartMixCoversToDisk(updated)
         }
     }
 
@@ -841,7 +801,6 @@ final class LibraryStore {
             if let created = try await JamAPIClient.shared.createPlaylist(name: trimmed) {
                 userPlaylists.insert(created, at: 0)
                 savePlaylistsToDisk(userPlaylists)
-                PlaybackStateManager.shared.refreshWebPlaylists()
                 return created
             }
         } catch {
@@ -859,7 +818,6 @@ final class LibraryStore {
                 userPlaylists[idx].name = trimmed
                 savePlaylistsToDisk(userPlaylists)
             }
-            PlaybackStateManager.shared.refreshWebPlaylists()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -872,7 +830,6 @@ final class LibraryStore {
             userPlaylists.removeAll { $0.id == id }
             playlistTracks.removeValue(forKey: id)
             savePlaylistsToDisk(userPlaylists)
-            PlaybackStateManager.shared.refreshWebPlaylists()
         } catch {
             errorMessage = error.localizedDescription
         }
