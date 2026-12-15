@@ -319,21 +319,23 @@ struct MiniPlayerView: View {
                         .imageScale(.large)
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TransportButtonStyle())
 
                 Button(action: { state.togglePlayPause() }) {
                     Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                         .font(.title2)
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(.snappy(duration: 0.22), value: state.isPlaying)
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TransportButtonStyle())
 
                 Button(action: { state.triggerNext() }) {
                     Image(systemName: "forward.fill")
                         .imageScale(.large)
                         .frame(width: 44, height: 44)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TransportButtonStyle())
             }
             .fixedSize()
         }
@@ -585,13 +587,6 @@ private struct LyricSnippetView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .opacity(lyricOpacity)
                 .offset(y: lyricOffset)
-
-                if !displayedFetchFailed {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.secondary.opacity(0.85))
-                        .padding(10)
-                }
             }
             .frame(maxWidth: .infinity)
             .frame(height: 100)
@@ -855,9 +850,11 @@ struct FullLyricsView: View {
                     Button(action: { state.togglePlayPause() }) {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20))
+                            .contentTransition(.symbolEffect(.replace))
+                            .animation(.snappy(duration: 0.22), value: state.isPlaying)
                             .frame(width: 44, height: 44)
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(TransportButtonStyle())
                     Spacer()
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
@@ -1113,6 +1110,14 @@ private struct QueueRowView: View {
     }
 }
 
+private struct TransportButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.85 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.7), value: configuration.isPressed)
+    }
+}
+
 struct PlaybackControlsView: View {
     private var state: PlaybackStateManager { .shared }
 
@@ -1124,7 +1129,7 @@ struct PlaybackControlsView: View {
                     .foregroundStyle(state.shuffle ? .primary : .secondary)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TransportButtonStyle())
                 
             Button(action: { state.triggerPrev() }) {
                 Image(systemName: "backward.fill")
@@ -1132,15 +1137,17 @@ struct PlaybackControlsView: View {
                     .foregroundStyle(.primary)
                     .frame(width: 54, height: 54)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TransportButtonStyle())
 
             Button(action: { state.togglePlayPause() }) {
                 Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 32, weight: .bold))
                     .foregroundStyle(.primary)
+                    .contentTransition(.symbolEffect(.replace))
+                    .animation(.snappy(duration: 0.22), value: state.isPlaying)
                     .frame(width: 72, height: 72)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TransportButtonStyle())
 
             Button(action: { state.triggerNext() }) {
                 Image(systemName: "forward.fill")
@@ -1148,7 +1155,7 @@ struct PlaybackControlsView: View {
                     .foregroundStyle(.primary)
                     .frame(width: 54, height: 54)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TransportButtonStyle())
 
             Button(action: { state.cycleRepeat() }) {
                 Image(systemName: state.repeatMode == "one" ? "repeat.1" : "repeat")
@@ -1156,7 +1163,7 @@ struct PlaybackControlsView: View {
                     .foregroundStyle(state.repeatMode == "off" ? .secondary : .primary)
                     .frame(width: 44, height: 44)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TransportButtonStyle())
         }
     }
 }

@@ -96,6 +96,8 @@ struct NativeHomeView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            HomeCollectionPagerCard(onNavigate: onNavigate)
         }
         .padding(.horizontal, 16)
     }
@@ -323,7 +325,6 @@ struct NativeHomeView: View {
                             isActive: playback.currentTrackId == track.id,
                             isPlaying: playback.isPlaying,
                             onTap: {
-                                store.recordRecentlyPlayed(trackId: track.id)
                                 playback.playTrack(id: track.id, queueIds: songs.map(\.id), shuffled: false)
                             },
                             onAddToQueue: {
@@ -406,7 +407,6 @@ struct NativeHomeView: View {
                 ForEach(Array(tracks.enumerated()), id: \.offset) { _, track in
                     Button {
                         let source = queueTracks ?? tracks
-                        store.recordRecentlyPlayed(trackId: track.id)
                         playback.playTrack(id: track.id, queueIds: source.map(\.id), shuffled: false)
                     } label: {
                         trackCardView(
@@ -578,6 +578,179 @@ private struct HomeSmartMixCard: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+// MARK: - Swipeable Playlists / Wishlist / Favorites Card
+
+private struct HomeCollectionPagerCard: View {
+    let onNavigate: (JamNativeRoute) -> Void
+
+    private static let savedIdKey = "jam_native_home_collection_card_id"
+
+    private var store: LibraryStore { .shared }
+    @State private var selectedId: String = UserDefaults.standard.string(forKey: Self.savedIdKey) ?? ""
+    @State private var hasInitializedSelection = false
+    @State private var lastAutoSelectedId: String? = nil
+
+    private var items: [JamPlaylist] {
+        var list: [JamPlaylist] = store.userPlaylists
+        if let wishlist = store.smartPlaylists.first(where: { $0.id == "smart:wishlist" }) {
+            list.append(wishlist)
+        }
+        if let favorites = store.smartPlaylists.first(where: { $0.id == "smart:favorites" }) {
+            list.append(favorites)
+        }
+        return list
+    }
+
+    private var itemIds: [String] {
+        items.map(\.id)
+    }
+
+    private var effectiveSelectedId: String {
+        if items.contains(where: { $0.id == selectedId }) {
+            return selectedId
+        }
+        return items.first?.id ?? "smart:wishlist"
+    }
+
+    private var visibleDotItems: [JamPlaylist] {
+        let maxDots = 7
+        guard items.count > maxDots else { return items }
+        let currentIdx = items.firstIndex(where: { $0.id == effectiveSelectedId }) ?? 0
+        let half = maxDots / 2
+        let start = max(0, min(currentIdx - half, items.count - maxDots))
+        return Array(items[start..<(start + maxDots)])
+    }
+
+    var body: some View {
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if !items.isEmpty {
+                    TabView(selection: $selectedId) {
+                        ForEach(items) { playlist in
+                            HomeCollectionSlideView(playlist: playlist)
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    onNavigate(.playlist(playlist))
+                                }
+                                .tag(playlist.id)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if items.count > 1 {
+                    HStack(spacing: 5) {
+                        ForEach(visibleDotItems) { item in
+                            let isCurrent = item.id == effectiveSelectedId
+                            Circle()
+                                .fill(isCurrent ? Color.white : Color.white.opacity(0.38))
+                                .frame(width: isCurrent ? 6 : 5, height: isCurrent ? 6 : 5)
+                                .animation(.easeOut(duration: 0.18), value: effectiveSelectedId)
+                        }
+                    }
+                    .padding(.bottom, 8)
+                    .allowsHitTesting(false)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onAppear {
+                reconcileSelection(preferSaved: !hasInitializedSelection)
+                hasInitializedSelection = true
+            }
+            .onChange(of: itemIds) { _, _ in
+                reconcileSelection(preferSaved: true)
+            }
+            .onChange(of: selectedId) { _, newId in
+                if newId == lastAutoSelectedId {
+                    lastAutoSelectedId = nil
+                    return
+                }
+                guard items.contains(where: { $0.id == newId }) else { return }
+                UserDefaults.standard.set(newId, forKey: Self.savedIdKey)
+            }
+    }
+
+    private func reconcileSelection(preferSaved: Bool) {
+        guard !items.isEmpty else { return }
+        if preferSaved,
+           let saved = UserDefaults.standard.string(forKey: Self.savedIdKey),
+           !saved.isEmpty,
+           items.contains(where: { $0.id == saved }) {
+            if selectedId != saved {
+                lastAutoSelectedId = saved
+                selectedId = saved
+            }
+            return
+        }
+        if !items.contains(where: { $0.id == selectedId }) {
+            if let fallback = items.first?.id {
+                lastAutoSelectedId = fallback
+                selectedId = fallback
+            }
+        }
+    }
+}
+
+private struct HomeCollectionSlideView: View {
+    let playlist: JamPlaylist
+    private var playback: PlaybackStateManager { .shared }
+    private var store: LibraryStore { .shared }
+
+    private var accentBackground: some View {
+        playback.themeAccentColor
+            .overlay(
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.35)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            )
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            if playlist.isSmart {
+                accentBackground
+                    .overlay(
+                        Image(systemName: playlist.sfSymbol)
+                            .font(.system(size: 40, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.45))
+                    )
+            } else {
+                Color.clear
+                    .overlay {
+                        CachedArtworkView(url: store.playlistImageURL(for: playlist)) {
+                            accentBackground
+                                .overlay(
+                                    Image(systemName: "music.note.list")
+                                        .font(.system(size: 40, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.45))
+                                )
+                        }
+                    }
+                    .clipped()
+
+                LinearGradient(
+                    colors: [.clear, .black.opacity(0.7)],
+                    startPoint: .center,
+                    endPoint: .bottom
+                )
+            }
+
+            Text(playlist.name)
+                .font(.title2.bold())
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 22)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 

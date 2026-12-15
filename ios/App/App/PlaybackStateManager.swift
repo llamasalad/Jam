@@ -165,8 +165,10 @@ final class PlaybackStateManager {
 
     var queue: [[String: Any]] = []
     var queueIndex: Int = -1
+    var activeTrackId: String = ""
 
     @ObservationIgnored private var nativeQueue: [JamTrack] = []
+    @ObservationIgnored private var lastActiveTrack: JamTrack? = nil
     @ObservationIgnored private var canvasTrackMap: [String: String] = [:]
     @ObservationIgnored private var canvasAlbumMap: [String: String] = [:]
     @ObservationIgnored private var isCurrentTrackReady: Bool = false
@@ -188,6 +190,7 @@ final class PlaybackStateManager {
     }
 
     var currentTrackId: String {
+        if !activeTrackId.isEmpty { return activeTrackId }
         if let track = currentTrack { return track.id }
         guard queueIndex >= 0 && queueIndex < queue.count else { return "" }
         return (queue[queueIndex]["id"] as? String) ?? ""
@@ -310,9 +313,15 @@ final class PlaybackStateManager {
         engine.loadTrack(url: streamURL, meta: meta, autoPlay: autoPlay, seekTo: seekTo)
 
         if retryNonce == nil {
-            if !track.isPreview {
-                LibraryStore.shared.recordRecentlyPlayed(trackId: track.id)
+            if autoPlay {
+                if let prev = lastActiveTrack, !prev.isPreview, prev.id != track.id {
+                    LibraryStore.shared.recordRecentlyPlayed(trackId: prev.id)
+                }
+                if !track.isPreview {
+                    LibraryStore.shared.recordRecentlyPlayed(trackId: track.id)
+                }
             }
+            lastActiveTrack = track
             Task { [weak self] in
                 await self?.loadLyrics(for: track)
             }
@@ -343,6 +352,7 @@ final class PlaybackStateManager {
     }
 
     private func applyMetadataToState(_ meta: NativeTrackPlaybackMeta, resetTime: Bool) {
+        activeTrackId = meta.trackId
         title = meta.title
         artist = meta.artist
         album = meta.album
@@ -501,6 +511,11 @@ final class PlaybackStateManager {
         nativeQueue.remove(at: index)
 
         if nativeQueue.isEmpty {
+            if let prev = lastActiveTrack, !prev.isPreview {
+                LibraryStore.shared.recordRecentlyPlayed(trackId: prev.id)
+            }
+            lastActiveTrack = nil
+            activeTrackId = ""
             queueIndex = -1
             syncQueueDictionaries()
             saveQueueState()
@@ -535,7 +550,8 @@ final class PlaybackStateManager {
     // MARK: - Auto-Advance, Gapless Transition & Premature-End Retry
 
     private func handleGaplessAdvance(meta: NativeTrackPlaybackMeta, effectiveDuration: Double) {
-        if let finished = currentTrack, !finished.isPreview {
+        let finished = lastActiveTrack ?? currentTrack
+        if let finished, !finished.isPreview {
             LibraryStore.shared.recordRecentlyPlayed(trackId: finished.id)
         }
 
@@ -564,6 +580,10 @@ final class PlaybackStateManager {
         saveQueueState()
 
         if let nextActive = currentTrack {
+            if !nextActive.isPreview {
+                LibraryStore.shared.recordRecentlyPlayed(trackId: nextActive.id)
+            }
+            lastActiveTrack = nextActive
             Task { [weak self] in
                 await self?.loadLyrics(for: nextActive)
             }

@@ -128,7 +128,7 @@ final class JamAPIClient {
         return (200..<300).contains(http.statusCode)
     }
 
-    func playlistImageURL(for playlist: JamPlaylist) -> URL? {
+    func playlistImageURL(for playlist: JamPlaylist, version: Int? = nil) -> URL? {
         guard !playlist.isSmart, !authToken.isEmpty else { return nil }
         let fallback = coverArtURL(id: playlist.coverArt, size: 400)?.absoluteString ?? ""
         var comps = URLComponents(string: "\(baseURLString)/api/playlists/image")
@@ -138,6 +138,9 @@ final class JamAPIClient {
         ]
         if !fallback.isEmpty {
             items.append(URLQueryItem(name: "fallback", value: fallback))
+        }
+        if let version {
+            items.append(URLQueryItem(name: "v", value: String(version)))
         }
         comps?.queryItems = items
         return comps?.url
@@ -294,6 +297,14 @@ final class JamAPIClient {
         ) {
             _ = try? await send(imgReq)
         }
+    }
+
+    func uploadPlaylistImage(playlistId: String, imageDataURL: String) async throws {
+        var req = try makeRequest(path: "/api/playlists/image", method: "POST")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let payload: [String: String] = ["id": playlistId, "image": imageDataURL]
+        req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+        _ = try await send(req)
     }
 
     func addTrackToPlaylist(playlistId: String, trackId: String) async throws {

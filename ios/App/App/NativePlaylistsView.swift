@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import PhotosUI
 
 struct NativePlaylistsView: View {
     private var store: LibraryStore { .shared }
@@ -7,8 +8,7 @@ struct NativePlaylistsView: View {
 
     let onSelectPlaylist: (JamPlaylist) -> Void
 
-    @State private var showCreateAlert = false
-    @State private var newPlaylistName = ""
+    @State private var showCreateSheet = false
     @State private var playlistToRename: JamPlaylist? = nil
     @State private var renameText = ""
     @State private var playlistToDelete: JamPlaylist? = nil
@@ -31,8 +31,7 @@ struct NativePlaylistsView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         Button("Create Playlist") {
-                            newPlaylistName = ""
-                            showCreateAlert = true
+                            showCreateSheet = true
                         }
                         .buttonStyle(.bordered)
                     }
@@ -77,8 +76,7 @@ struct NativePlaylistsView: View {
                     Text("Playlists")
                     Spacer()
                     Button {
-                        newPlaylistName = ""
-                        showCreateAlert = true
+                        showCreateSheet = true
                     } label: {
                         Image(systemName: "plus")
                             .font(.subheadline.weight(.semibold))
@@ -115,13 +113,8 @@ struct NativePlaylistsView: View {
         .task {
             await store.loadPlaylists()
         }
-        .alert("New Playlist", isPresented: $showCreateAlert) {
-            TextField("Playlist name", text: $newPlaylistName)
-            Button("Cancel", role: .cancel) {}
-            Button("Create") {
-                let name = newPlaylistName
-                Task { await store.createPlaylist(name: name) }
-            }
+        .sheet(isPresented: $showCreateSheet) {
+            CreatePlaylistSheetView()
         }
         .alert("Rename Playlist", isPresented: Binding(
             get: { playlistToRename != nil },
@@ -202,7 +195,7 @@ private struct PlaylistRowView: View {
                         .foregroundStyle(playback.themeAccentColor)
                 )
         } else {
-            CachedArtworkView(url: JamAPIClient.shared.playlistImageURL(for: playlist)) {
+            CachedArtworkView(url: store.playlistImageURL(for: playlist)) {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(Color(.secondarySystemFill))
                     .overlay(
@@ -259,9 +252,16 @@ struct NativePlaylistDetailView: View {
     @State private var showRenameAlert = false
     @State private var renameText = ""
     @State private var showDeleteConfirm = false
+    @State private var showPhotoPicker = false
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var isUploadingImage = false
 
     private var isWishlist: Bool {
         playlist.id == "smart:wishlist"
+    }
+
+    private var isHitsOrWishlist: Bool {
+        playlist.id == "smart:charts" || playlist.id == "smart:wishlist"
     }
 
     private var livePlaylist: JamPlaylist {
@@ -331,6 +331,11 @@ struct NativePlaylistDetailView: View {
                         } label: {
                             Label("Rename", systemImage: "pencil")
                         }
+                        Button {
+                            showPhotoPicker = true
+                        } label: {
+                            Label("Change Image", systemImage: "photo")
+                        }
                         Button(role: .destructive) {
                             showDeleteConfirm = true
                         } label: {
@@ -371,6 +376,19 @@ struct NativePlaylistDetailView: View {
             DeezerSearchSheetView()
                 .tint(playback.themeAccentColor)
         }
+        .photosPicker(isPresented: $showPhotoPicker, selection: $selectedPhotoItem, matching: .images)
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            selectedPhotoItem = nil
+            Task {
+                isUploadingImage = true
+                defer { isUploadingImage = false }
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    _ = await store.uploadPlaylistImage(playlistId: livePlaylist.id, image: image)
+                }
+            }
+        }
     }
 
     @ViewBuilder
@@ -400,6 +418,7 @@ struct NativePlaylistDetailView: View {
                         isActive: playback.currentTrackId == track.id,
                         isPlaying: playback.isPlaying,
                         showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
+                        showInLibraryBadge: isHitsOrWishlist && store.isInLibrary(track),
                         currentPlaylistId: playlist.isSmart ? nil : playlist.id,
                         onTap: {
                             playTrack(track)
@@ -441,6 +460,12 @@ struct NativePlaylistDetailView: View {
         VStack(spacing: 16) {
             detailCover
                 .frame(width: 240, height: 240)
+                .overlay {
+                    if isUploadingImage {
+                        Color.black.opacity(0.45)
+                            .overlay(ProgressView().tint(.white))
+                    }
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
                 .padding(.top, 12)
@@ -519,7 +544,7 @@ struct NativePlaylistDetailView: View {
                         .foregroundStyle(playback.themeAccentColor)
                 )
         } else {
-            CachedArtworkView(url: JamAPIClient.shared.playlistImageURL(for: livePlaylist)) {
+            CachedArtworkView(url: store.playlistImageURL(for: livePlaylist)) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(.secondarySystemFill))
                     .overlay(
@@ -534,9 +559,12 @@ struct NativePlaylistDetailView: View {
     private func playTrack(_ track: JamTrack) {
         let list = filteredTracks
         if track.isPreview {
-            playback.playPreviewTracks(list, startingAt: track.id)
+            if let localMatch = store.findLibraryMatch(title: track.title, artist: track.artist) {
+                playback.playTrack(id: localMatch.id, queueIds: [localMatch.id], shuffled: false)
+            } else {
+                playback.playPreviewTracks(list, startingAt: track.id)
+            }
         } else {
-            store.recordRecentlyPlayed(trackId: track.id)
             playback.playTrack(id: track.id, queueIds: list.map(\.id), shuffled: false)
         }
     }
@@ -549,6 +577,157 @@ struct NativePlaylistDetailView: View {
             playback.playPreviewTracks(ordered, startingAt: ordered[0].id)
         } else {
             playback.playTrack(id: first.id, queueIds: list.map(\.id), shuffled: shuffled)
+        }
+    }
+}
+
+// MARK: - Create Playlist Sheet
+
+private struct CreatePlaylistSheetView: View {
+    private var store: LibraryStore { .shared }
+    private var playback: PlaybackStateManager { .shared }
+
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var isNameFocused: Bool
+
+    @State private var name = ""
+    @State private var selectedPhotoItem: PhotosPickerItem? = nil
+    @State private var selectedImage: UIImage? = nil
+    @State private var isCreating = false
+
+    private var canCreate: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isCreating
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 24) {
+                VStack(spacing: 12) {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        ZStack(alignment: .bottomTrailing) {
+                            Group {
+                                if let selectedImage {
+                                    Image(uiImage: selectedImage)
+                                        .resizable()
+                                        .scaledToFill()
+                                } else {
+                                    Color(.secondarySystemFill)
+                                        .overlay(
+                                            VStack(spacing: 8) {
+                                                Image(systemName: "photo.badge.plus")
+                                                    .font(.system(size: 36, weight: .medium))
+                                                    .foregroundStyle(playback.themeAccentColor)
+                                                Text("Add Image")
+                                                    .font(.caption.weight(.medium))
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                        )
+                                }
+                            }
+                            .frame(width: 156, height: 156)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                            if selectedImage != nil {
+                                Image(systemName: "pencil.circle.fill")
+                                    .font(.title2)
+                                    .symbolRenderingMode(.palette)
+                                    .foregroundStyle(.white, playback.themeAccentColor)
+                                    .padding(8)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+
+                    HStack(spacing: 16) {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                            Text(selectedImage == nil ? "Choose Image" : "Change Image")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(playback.themeAccentColor)
+                        }
+
+                        if selectedImage != nil {
+                            Button(role: .destructive) {
+                                selectedImage = nil
+                                selectedPhotoItem = nil
+                            } label: {
+                                Text("Remove")
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(.red)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(.top, 20)
+
+                TextField("Playlist name", text: $name)
+                    .focused($isNameFocused)
+                    .font(.body)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(Color(.secondarySystemBackground))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .submitLabel(.done)
+                    .onSubmit {
+                        if canCreate {
+                            Task { await create() }
+                        }
+                    }
+                    .padding(.horizontal, 20)
+
+                Spacer()
+            }
+            .navigationTitle("New Playlist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
+                        dismiss()
+                    }
+                    .disabled(isCreating)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    if isCreating {
+                        ProgressView()
+                    } else {
+                        Button("Create") {
+                            Task { await create() }
+                        }
+                        .fontWeight(.semibold)
+                        .disabled(!canCreate)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium])
+        .presentationDragIndicator(.visible)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                isNameFocused = true
+            }
+        }
+        .onChange(of: selectedPhotoItem) { _, newItem in
+            guard let newItem else { return }
+            Task {
+                if let data = try? await newItem.loadTransferable(type: Data.self),
+                   let image = UIImage(data: data) {
+                    selectedImage = image
+                }
+            }
+        }
+    }
+
+    private func create() async {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !isCreating else { return }
+        isCreating = true
+        defer { isCreating = false }
+
+        if let created = await store.createPlaylist(name: trimmed) {
+            if let selectedImage {
+                _ = await store.uploadPlaylistImage(playlistId: created.id, image: selectedImage)
+            }
+            dismiss()
         }
     }
 }
@@ -634,8 +813,10 @@ private struct DeezerSearchSheetView: View {
                 } else {
                     List {
                         ForEach(results) { item in
-                            let track = item.toJamTrack()
-                            let wishlisted = store.isWishlisted(id: track.id)
+                            let previewTrack = item.toJamTrack()
+                            let localMatch = store.findLibraryMatch(title: item.title, artist: item.artist?.name)
+                            let wishlistTrack = localMatch ?? previewTrack
+                            let wishlisted = store.isWishlisted(id: wishlistTrack.id) || store.isWishlisted(id: previewTrack.id)
 
                             HStack(spacing: 12) {
                                 CachedArtworkView(url: item.coverURL) {
@@ -651,9 +832,16 @@ private struct DeezerSearchSheetView: View {
                                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
 
                                 VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.title ?? "Untitled")
-                                        .font(.body.weight(.medium))
-                                        .lineLimit(1)
+                                    HStack(spacing: 6) {
+                                        Text(item.title ?? "Untitled")
+                                            .font(.body.weight(.medium))
+                                            .lineLimit(1)
+
+                                        if localMatch != nil {
+                                            InLibraryBadgeView()
+                                                .fixedSize()
+                                        }
+                                    }
 
                                     HStack(spacing: 4) {
                                         Text(item.artist?.name ?? "Unknown")
@@ -674,15 +862,24 @@ private struct DeezerSearchSheetView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    playback.playPreviewTracks([track], startingAt: track.id)
+                                    if let localMatch {
+                                        playback.playTrack(id: localMatch.id, queueIds: [localMatch.id], shuffled: false)
+                                    } else {
+                                        playback.playPreviewTracks([previewTrack], startingAt: previewTrack.id)
+                                    }
                                 }
 
                                 Button {
                                     Task {
                                         if wishlisted {
-                                            await store.removeFromWishlist(id: track.id)
+                                            if store.isWishlisted(id: wishlistTrack.id) {
+                                                await store.removeFromWishlist(id: wishlistTrack.id)
+                                            }
+                                            if previewTrack.id != wishlistTrack.id && store.isWishlisted(id: previewTrack.id) {
+                                                await store.removeFromWishlist(id: previewTrack.id)
+                                            }
                                         } else {
-                                            await store.addToWishlist(track)
+                                            await store.addToWishlist(wishlistTrack)
                                         }
                                     }
                                 } label: {
@@ -707,6 +904,11 @@ private struct DeezerSearchSheetView: View {
                         dismiss()
                     }
                 }
+            }
+        }
+        .task {
+            if store.tracks.isEmpty {
+                await store.loadTracksLibrary()
             }
         }
         .onAppear {

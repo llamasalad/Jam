@@ -10,6 +10,7 @@ struct TrackRowView: View {
     var showGoToArtist: Bool = true
     var showGoToAlbum: Bool = true
     var showRemoveAction: Bool = false
+    var showInLibraryBadge: Bool = false
     var currentPlaylistId: String? = nil
     let onTap: () -> Void
     let onAddToQueue: () -> Void
@@ -49,11 +50,19 @@ struct TrackRowView: View {
                         }
                     }
 
-                    if showArtist && !track.artist.isEmpty {
-                        Text(track.artist)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    if (showArtist && !track.artist.isEmpty) || showInLibraryBadge {
+                        HStack(spacing: 6) {
+                            if showArtist && !track.artist.isEmpty {
+                                Text(track.artist)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if showInLibraryBadge {
+                                InLibraryBadgeView()
+                                    .fixedSize()
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -115,6 +124,19 @@ struct TrackRowView: View {
                 .tint(.red)
             }
         }
+    }
+}
+
+struct InLibraryBadgeView: View {
+    private var playback: PlaybackStateManager { .shared }
+
+    var body: some View {
+        Text("In Library")
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(playback.themeAccentColor)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(playback.themeAccentColor.opacity(0.16), in: Capsule())
     }
 }
 

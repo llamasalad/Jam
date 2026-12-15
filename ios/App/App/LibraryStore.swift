@@ -29,6 +29,11 @@ final class JamImageCache {
         memory.object(forKey: url as NSURL)
     }
 
+    func storeImage(_ image: UIImage, for url: URL) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        memory.setObject(image, forKey: url as NSURL, cost: cost)
+    }
+
     static func extractDominantColor(from image: UIImage) -> Color? {
         guard let cgImage = image.cgImage else { return nil }
         let size = 24
@@ -189,6 +194,7 @@ final class LibraryStore {
 
     var tracks: [JamTrack] = []
     var userPlaylists: [JamPlaylist] = []
+    var playlistImageVersions: [String: Int] = (UserDefaults.standard.dictionary(forKey: "jam_native_playlist_image_versions") as? [String: Int]) ?? [:]
     var smartPlaylists: [JamPlaylist] = JamPlaylist.smartPlaylists
     var smartMixCoverURLs: [String: URL] = [:]
     var artistImageURLs: [String: URL] = [:]
@@ -204,6 +210,8 @@ final class LibraryStore {
     var errorMessage: String?
 
     private let cacheDir: URL
+    @ObservationIgnored private var libraryExactIndex: [String: JamTrack] = [:]
+    @ObservationIgnored private var libraryByTitleIndex: [String: [(track: JamTrack, normArtist: String)]] = [:]
     private let smartMixGenres: [String: [String]] = [
         "smart:genre:upbeat": ["electro", "dance", "rap"],
         "smart:genre:chill": ["r&b", "dance", "pop"],
@@ -254,7 +262,7 @@ final class LibraryStore {
         if suggestedTracks.isEmpty || force {
             refreshSuggestedTracks(force: force)
         }
-        await generateAllSmartMixes(force: force)
+        await generateAllSmartMixes(force: false)
         await loadRecentlyPlayed()
         await loadRecentlyAdded(force: force)
         if userPlaylists.isEmpty || force {
@@ -430,41 +438,70 @@ final class LibraryStore {
         return selected
     }
 
+    static func normalizeMatchString(_ s: String?) -> String {
+        (s ?? "")
+            .lowercased()
+            .folding(options: .diacriticInsensitive, locale: .current)
+            .replacingOccurrences(of: "\\([^)]*\\)|\\[[^\\]]*\\]", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
+    }
+
+    private func rebuildLibraryMatchIndex() {
+        var exactLookup: [String: JamTrack] = [:]
+        var byTitle: [String: [(track: JamTrack, normArtist: String)]] = [:]
+        for t in tracks {
+            let nt = Self.normalizeMatchString(t.title)
+            let na = Self.normalizeMatchString(t.artist)
+            let key = "\(nt)|\(na)"
+            if !nt.isEmpty, exactLookup[key] == nil {
+                exactLookup[key] = t
+            }
+            if !nt.isEmpty {
+                byTitle[nt, default: []].append((t, na))
+            }
+        }
+        libraryExactIndex = exactLookup
+        libraryByTitleIndex = byTitle
+    }
+
+    func findLibraryMatch(title: String?, artist: String?) -> JamTrack? {
+        guard !tracks.isEmpty else { return nil }
+        if libraryByTitleIndex.isEmpty {
+            rebuildLibraryMatchIndex()
+        }
+        let dt = Self.normalizeMatchString(title)
+        let da = Self.normalizeMatchString(artist)
+        guard !dt.isEmpty, !da.isEmpty else { return nil }
+
+        if let exact = libraryExactIndex["\(dt)|\(da)"] {
+            return exact
+        }
+        if let candidates = libraryByTitleIndex[dt],
+           let fuzzy = candidates.first(where: { !$0.normArtist.isEmpty && ($0.normArtist.contains(da) || da.contains($0.normArtist)) }) {
+            return fuzzy.track
+        }
+        return nil
+    }
+
+    func isInLibrary(_ track: JamTrack) -> Bool {
+        if !track.isPreview {
+            return true
+        }
+        return findLibraryMatch(title: track.title, artist: track.artist) != nil
+    }
+
     private func loadChartTracksResolved() async throws -> [JamTrack] {
         let dtos = try await JamAPIClient.shared.fetchChartTracks()
         if tracks.isEmpty {
             await loadTracksLibrary()
         }
-
-        func norm(_ s: String?) -> String {
-            (s ?? "")
-                .lowercased()
-                .folding(options: .diacriticInsensitive, locale: .current)
-                .replacingOccurrences(of: "\\([^)]*\\)|\\[[^\\]]*\\]", with: "", options: .regularExpression)
-                .replacingOccurrences(of: "[^a-z0-9]", with: "", options: .regularExpression)
-        }
-
-        var exactLookup: [String: JamTrack] = [:]
-        var byTitle: [String: [(track: JamTrack, normArtist: String)]] = [:]
-        for t in tracks {
-            let nt = norm(t.title)
-            let na = norm(t.artist)
-            let key = "\(nt)|\(na)"
-            if exactLookup[key] == nil { exactLookup[key] = t }
-            if !nt.isEmpty {
-                byTitle[nt, default: []].append((t, na))
-            }
+        if libraryByTitleIndex.isEmpty && !tracks.isEmpty {
+            rebuildLibraryMatchIndex()
         }
 
         return dtos.map { dto in
-            let dt = norm(dto.title)
-            let da = norm(dto.artist?.name)
-            if let exact = exactLookup["\(dt)|\(da)"] {
-                return exact
-            }
-            if let candidates = byTitle[dt],
-               let fuzzy = candidates.first(where: { $0.normArtist.contains(da) || da.contains($0.normArtist) }) {
-                return fuzzy.track
+            if let matched = findLibraryMatch(title: dto.title, artist: dto.artist?.name) {
+                return matched
             }
             return dto.toPreviewTrack()
         }
@@ -503,6 +540,7 @@ final class LibraryStore {
         do {
             let fetched = try await JamAPIClient.shared.fetchTracks(forceRefresh: force)
             self.tracks = fetched
+            rebuildLibraryMatchIndex()
             saveTracksToDisk(fetched)
         } catch {
             if tracks.isEmpty {
@@ -794,6 +832,52 @@ final class LibraryStore {
 
     // MARK: - Mutations
 
+    func playlistImageURL(for playlist: JamPlaylist) -> URL? {
+        JamAPIClient.shared.playlistImageURL(for: playlist, version: playlistImageVersions[playlist.id])
+    }
+
+    func uploadPlaylistImage(playlistId: String, image: UIImage) async -> Bool {
+        guard await ensureAuthToken() else { return false }
+        let cropped = Self.squareResizedImage(image, side: 500)
+        guard let jpegData = cropped.jpegData(compressionQuality: 0.82) else { return false }
+        let dataURL = "data:image/jpeg;base64,\(jpegData.base64EncodedString())"
+
+        do {
+            try await JamAPIClient.shared.uploadPlaylistImage(playlistId: playlistId, imageDataURL: dataURL)
+            let version = Int(Date().timeIntervalSince1970)
+            playlistImageVersions[playlistId] = version
+            UserDefaults.standard.set(playlistImageVersions, forKey: "jam_native_playlist_image_versions")
+
+            if let pl = userPlaylists.first(where: { $0.id == playlistId }),
+               let url = JamAPIClient.shared.playlistImageURL(for: pl, version: version) {
+                JamImageCache.shared.storeImage(cropped, for: url)
+            }
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private static func squareResizedImage(_ image: UIImage, side: CGFloat) -> UIImage {
+        let targetSize = CGSize(width: side, height: side)
+        let rendererFormat = UIGraphicsImageRendererFormat()
+        rendererFormat.scale = 1
+        rendererFormat.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: rendererFormat)
+        return renderer.image { _ in
+            let w = image.size.width
+            let h = image.size.height
+            guard w > 0, h > 0 else { return }
+            let scale = max(side / w, side / h)
+            let drawW = w * scale
+            let drawH = h * scale
+            let origin = CGPoint(x: (side - drawW) / 2, y: (side - drawH) / 2)
+            image.draw(in: CGRect(origin: origin, size: CGSize(width: drawW, height: drawH)))
+        }
+    }
+
     func createPlaylist(name: String) async -> JamPlaylist? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, await ensureAuthToken() else { return nil }
@@ -951,6 +1035,7 @@ final class LibraryStore {
             return
         }
         self.tracks = decoded
+        rebuildLibraryMatchIndex()
     }
 
     private func saveTracksToDisk(_ items: [JamTrack]) {
