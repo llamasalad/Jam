@@ -838,6 +838,7 @@ struct FullLyricsView: View {
     private var state: PlaybackStateManager { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var visibleTracker = VisibleLinesTracker()
+    @State private var recentActiveIndex: Int = 0
 
     var body: some View {
         ZStack {
@@ -888,11 +889,16 @@ struct FullLyricsView: View {
                                     .fontWeight(.medium)
                                     .foregroundStyle(.white.opacity(0.6))
                             } else {
+                                let anchorIndex = state.activeLyricIndex ?? recentActiveIndex
+                                let anchorStartTime = state.lyricLines.indices.contains(anchorIndex)
+                                    ? state.lyricLines[anchorIndex].startTime
+                                    : 0
                                 ForEach(state.lyricLines) { line in
                                     let index = line.id
                                     let isActive = state.activeLyricIndex == index
-                                    let isNextUp = state.activeLyricIndex != nil && index == (state.activeLyricIndex! + 1)
-                                    let isFirstPending = state.activeLyricIndex == nil && index == 0
+                                    let isInLiveWindow = index >= max(0, anchorIndex - 4) && index <= anchorIndex + 1
+                                    let isStillOverlapping = index < anchorIndex && (line.endTime + 1.0) > anchorStartTime
+                                    let shouldRunLiveClock = line.isWordSynced && (isInLiveWindow || isStillOverlapping)
 
                                     Button {
                                         if !line.isPlain && line.startTime >= 0 {
@@ -903,7 +909,7 @@ struct FullLyricsView: View {
                                         FullLyricLineRow(
                                             line: line,
                                             isActive: isActive,
-                                            shouldRunLiveClock: line.isWordSynced && (isActive || isNextUp || isFirstPending),
+                                            shouldRunLiveClock: shouldRunLiveClock,
                                             isPlaying: state.isPlaying
                                         )
                                         .contentShape(Rectangle())
@@ -934,7 +940,16 @@ struct FullLyricsView: View {
                         .padding(.bottom, 140)
                         .padding(.top, 40)
                     }
+                    .onChange(of: state.activeLyricIndex) { _, newIndex in
+                        if let newIndex {
+                            recentActiveIndex = newIndex
+                        }
+                    }
+                    .onChange(of: state.activeTrackId) { _, _ in
+                        recentActiveIndex = state.activeLyricIndex ?? 0
+                    }
                     .onChange(of: state.lyricLines.count) { _, newCount in
+                        recentActiveIndex = state.activeLyricIndex ?? 0
                         if newCount > 0 {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                                 if let activeIndex = state.activeLyricIndex {
@@ -946,6 +961,7 @@ struct FullLyricsView: View {
                         }
                     }
                     .onAppear {
+                        recentActiveIndex = state.activeLyricIndex ?? 0
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                             if let activeIndex = state.activeLyricIndex {
                                 proxy.scrollTo(activeIndex, anchor: .center)
@@ -988,6 +1004,9 @@ private struct FullLyricLineRow: View {
     let shouldRunLiveClock: Bool
     let isPlaying: Bool
 
+    private static let settleDelay: Double = 0.25
+    private static let settleDuration: Double = 0.65
+
     private var frameAlignment: Alignment {
         line.isOppositeTurn ? .trailing : .leading
     }
@@ -1004,12 +1023,18 @@ private struct FullLyricLineRow: View {
         if shouldRunLiveClock {
             TimelineView(.animation(paused: !isPlaying)) { _ in
                 let now = NativeAudioEngine.shared.exactPlaybackSeconds
-                let liveActive = isActive || (now >= line.startTime && now < line.endTime)
+                let postEnd = now - line.endTime
+                let settleT = min(max((postEnd - Self.settleDelay) / Self.settleDuration, 0.0), 1.0)
+                let settleEase = settleT * settleT * (3.0 - 2.0 * settleT)
+                let activeWeight = postEnd <= 0 ? 1.0 : (1.0 - settleEase)
+                let liveActive = now >= (line.startTime - 0.08) && now < (line.endTime + Self.settleDelay)
+
                 VStack(alignment: flowAlignment, spacing: 8) {
                     if !line.words.isEmpty {
                         WordSyncedLineContent(
                             words: line.words,
                             now: now,
+                            activeWeight: activeWeight,
                             fontSize: 30,
                             fontWeight: .bold,
                             wordSpacing: 8,
@@ -1017,9 +1042,10 @@ private struct FullLyricLineRow: View {
                             alignment: flowAlignment
                         )
                     } else {
+                        let litOpacity = 0.24 + (1.0 - 0.24) * activeWeight
                         Text(line.text.isEmpty ? "•" : line.text)
                             .font(.system(size: 30, weight: .bold))
-                            .foregroundStyle(liveActive ? .white : .white.opacity(0.24))
+                            .foregroundStyle(now >= line.startTime ? .white.opacity(litOpacity) : .white.opacity(0.24))
                             .multilineTextAlignment(textAlignment)
                     }
 
@@ -1027,6 +1053,7 @@ private struct FullLyricLineRow: View {
                         WordSyncedLineContent(
                             words: line.backgroundWords,
                             now: now,
+                            activeWeight: activeWeight,
                             fontSize: 19,
                             fontWeight: .semibold,
                             wordSpacing: 5,
@@ -1071,10 +1098,11 @@ private struct FullLyricLineRow: View {
                         ForEach(line.backgroundWords) { word in
                             Text(word.combinedText)
                                 .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.18))
+                                .foregroundStyle(.white.opacity(0.24))
                                 .fixedSize(horizontal: true, vertical: false)
                         }
                     }
+                    .opacity(0.85)
                 }
             }
             .frame(maxWidth: .infinity, alignment: frameAlignment)
@@ -1104,6 +1132,7 @@ private enum AmLyricsSpring {
 private struct WordSyncedLineContent: View {
     let words: [LyricWordGroup]
     let now: Double
+    let activeWeight: Double
     let fontSize: CGFloat
     let fontWeight: Font.Weight
     let wordSpacing: CGFloat
@@ -1117,9 +1146,10 @@ private struct WordSyncedLineContent: View {
             alignment: alignment
         ) {
             ForEach(words) { word in
+                let isSettledPast = activeWeight <= 0.001
                 let wordDur = max(word.endTime - word.startTime, 0.12)
                 let elapsed = now - word.startTime
-                let isStarted = elapsed > 0
+                let isStarted = !isSettledPast && elapsed > 0
 
                 // Underdamped spring float (overshoots gently then floats at rest)
                 let rise = isStarted ? (1.0 - AmLyricsSpring.position(elapsed: elapsed)) : 0.0
@@ -1132,15 +1162,22 @@ private struct WordSyncedLineContent: View {
                         * (1.0 - AmLyricsSpring.progress(elapsed: elapsed - wordDur * 0.75, duration: pulseWindow))
                     : 0.0
 
-                let floatY: CGFloat = -3.5 * CGFloat(rise) - CGFloat(3.0 * (0.35 + 0.65 * sustain) * pulse)
-                let scale: CGFloat = 1.0 + CGFloat((0.035 + 0.075 * sustain) * pulse)
-                let glow: Double = min(max(pulse * (0.5 + 0.5 * sustain), 0.0), 1.0)
+                let floatY: CGFloat = isSettledPast
+                    ? 0
+                    : (-3.5 * CGFloat(rise * activeWeight) - CGFloat(3.0 * (0.35 + 0.65 * sustain) * pulse * activeWeight))
+                let scale: CGFloat = isSettledPast
+                    ? 1.0
+                    : (1.0 + CGFloat((0.035 + 0.075 * sustain) * pulse * activeWeight))
+                let glow: Double = isSettledPast
+                    ? 0.0
+                    : min(max(pulse * (0.5 + 0.5 * sustain) * activeWeight, 0.0), 1.0)
 
                 HStack(spacing: 0) {
                     ForEach(word.syllables) { syl in
                         SyllableSweepText(
                             text: syl.text,
-                            progress: syllableProgress(syl),
+                            progress: isSettledPast ? 0.0 : syllableProgress(syl),
+                            activeWeight: activeWeight,
                             fontSize: fontSize,
                             fontWeight: fontWeight
                         )
@@ -1162,19 +1199,24 @@ private struct WordSyncedLineContent: View {
 private struct SyllableSweepText: View {
     let text: String
     let progress: Double
+    let activeWeight: Double
     let fontSize: CGFloat
     let fontWeight: Font.Weight
+
+    private static let dimOpacity: Double = 0.24
 
     var body: some View {
         let base = Text(text)
             .font(.system(size: fontSize, weight: fontWeight))
             .fixedSize(horizontal: true, vertical: false)
 
-        if progress <= 0.001 {
-            base.foregroundStyle(.white.opacity(0.28))
+        if activeWeight <= 0.001 || progress <= 0.001 {
+            base.foregroundStyle(.white.opacity(Self.dimOpacity))
         } else if progress >= 0.999 {
-            base.foregroundStyle(.white)
+            let litOpacity = Self.dimOpacity + (1.0 - Self.dimOpacity) * activeWeight
+            base.foregroundStyle(.white.opacity(litOpacity))
         } else {
+            let litOpacity = Self.dimOpacity + (1.0 - Self.dimOpacity) * activeWeight
             let trail = max(0.0, progress - 0.16)
             let lead = min(1.0, progress + 0.22)
             base
@@ -1182,10 +1224,10 @@ private struct SyllableSweepText: View {
                 .overlay(
                     LinearGradient(
                         stops: [
-                            .init(color: .white, location: 0.0),
-                            .init(color: .white, location: trail),
-                            .init(color: .white.opacity(0.28), location: lead),
-                            .init(color: .white.opacity(0.28), location: 1.0),
+                            .init(color: .white.opacity(litOpacity), location: 0.0),
+                            .init(color: .white.opacity(litOpacity), location: trail),
+                            .init(color: .white.opacity(Self.dimOpacity), location: lead),
+                            .init(color: .white.opacity(Self.dimOpacity), location: 1.0),
                         ],
                         startPoint: .leading,
                         endPoint: .trailing

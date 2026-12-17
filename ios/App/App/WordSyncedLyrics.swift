@@ -220,9 +220,19 @@ enum WordSyncedLyricsClient {
                 distinctLineTimes.insert(Int((syl.startTime * 66.0).rounded()))
             }
             let hasDistinctWordTiming = allMainSyllables.count >= 2 && distinctLineTimes.count >= 2
-            let isWordSynced = !isLineOnlyType && (hasDistinctWordTiming || !bgWordGroups.isEmpty)
+            let hasSingleTimedWord = wordGroups.count == 1 && allMainSyllables.count == 1
+            let isWordSynced = !isLineOnlyType && (hasDistinctWordTiming || hasSingleTimedWord || !bgWordGroups.isEmpty)
             let effectiveStart = wordGroups.first?.startTime ?? lineStart
-            let effectiveEnd = max(lineEnd, wordGroups.last?.endTime ?? lineEnd)
+            let lastContentEnd = max(wordGroups.last?.endTime ?? 0, bgWordGroups.last?.endTime ?? 0)
+            let explicitLineEnd = explicitEnd > lineStart ? explicitEnd : (lineDur > 0 ? lineStart + lineDur : 0)
+            let effectiveEnd: Double
+            if lastContentEnd > effectiveStart {
+                effectiveEnd = max(lastContentEnd, explicitLineEnd)
+            } else if explicitLineEnd > effectiveStart {
+                effectiveEnd = explicitLineEnd
+            } else {
+                effectiveEnd = lineEnd
+            }
 
             result.append(LyricLineItem(
                 id: lineIdx,
