@@ -952,6 +952,22 @@ final class LibraryStore {
         }
     }
 
+    func reorderTracks(in playlistId: String, from source: IndexSet, to destination: Int) async {
+        guard var updated = playlistTracks[playlistId],
+              !updated.isEmpty,
+              await ensureAuthToken() else { return }
+        let previous = updated
+        updated.move(fromOffsets: source, toOffset: destination)
+        playlistTracks[playlistId] = updated
+
+        do {
+            try await JamAPIClient.shared.replacePlaylistTracks(playlistId: playlistId, trackIds: updated.map(\.id))
+        } catch {
+            playlistTracks[playlistId] = previous
+            errorMessage = error.localizedDescription
+        }
+    }
+
     func removeTrack(at index: Int, from playlistId: String) async {
         guard var tracks = playlistTracks[playlistId],
               index >= 0 && index < tracks.count,

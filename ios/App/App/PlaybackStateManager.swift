@@ -480,6 +480,26 @@ final class PlaybackStateManager {
         schedulePreloadNext(force: true)
     }
 
+    func queueTrack(at index: Int) -> JamTrack? {
+        guard index >= 0 && index < nativeQueue.count else { return nil }
+        return nativeQueue[index]
+    }
+
+    func clearQueue() {
+        guard nativeQueue.count > 1 else { return }
+        if let current = currentTrack {
+            nativeQueue = [current]
+            queueIndex = 0
+        } else {
+            nativeQueue = []
+            queueIndex = -1
+        }
+        syncQueueDictionaries()
+        saveQueueState()
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        schedulePreloadNext(force: true)
+    }
+
     func playQueueItem(at index: Int) {
         guard index >= 0 && index < nativeQueue.count else { return }
         queueIndex = index

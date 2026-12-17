@@ -1,6 +1,54 @@
 import SwiftUI
 import UIKit
 
+private enum JamSongSortOrder: String, CaseIterable, Identifiable {
+    case titleAsc = "title_asc"
+    case titleDesc = "title_desc"
+    case artist = "artist"
+    case album = "album"
+    case durationDesc = "duration_desc"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .titleAsc: return "Title (A–Z)"
+        case .titleDesc: return "Title (Z–A)"
+        case .artist: return "Artist"
+        case .album: return "Album"
+        case .durationDesc: return "Duration"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .titleAsc: return "Title"
+        case .titleDesc: return "Title Z–A"
+        case .artist: return "Artist"
+        case .album: return "Album"
+        case .durationDesc: return "Duration"
+        }
+    }
+}
+
+private enum JamAlbumSortOrder: String, CaseIterable, Identifiable {
+    case nameAsc = "name_asc"
+    case nameDesc = "name_desc"
+    case artistAsc = "artist_asc"
+    case trackCountDesc = "count_desc"
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .nameAsc: return "Album (A–Z)"
+        case .nameDesc: return "Album (Z–A)"
+        case .artistAsc: return "Artist (A–Z)"
+        case .trackCountDesc: return "Most Songs"
+        }
+    }
+}
+
 struct NativeHomeView: View {
     let browseMode: JamLibraryBrowseMode
     let onNavigate: (JamNativeRoute) -> Void
@@ -10,6 +58,17 @@ struct NativeHomeView: View {
 
     @State private var allSongsExpanded = false
     @State private var refreshSpin = 0
+    @AppStorage("jam_native_song_sort") private var songSortRaw: String = JamSongSortOrder.titleAsc.rawValue
+    @AppStorage("jam_native_artist_sort_desc") private var artistSortDescending: Bool = false
+    @AppStorage("jam_native_album_sort") private var albumSortRaw: String = JamAlbumSortOrder.nameAsc.rawValue
+
+    private var songSortOrder: JamSongSortOrder {
+        JamSongSortOrder(rawValue: songSortRaw) ?? .titleAsc
+    }
+
+    private var albumSortOrder: JamAlbumSortOrder {
+        JamAlbumSortOrder(rawValue: albumSortRaw) ?? .nameAsc
+    }
 
     private let twoColumns = [
         GridItem(.flexible(), spacing: 12),
@@ -288,33 +347,96 @@ struct NativeHomeView: View {
     // MARK: - Collapsible All Songs
 
     private var sortedAllSongs: [JamTrack] {
-        store.tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        switch songSortOrder {
+        case .titleAsc:
+            return store.tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+        case .titleDesc:
+            return store.tracks.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedDescending }
+        case .artist:
+            return store.tracks.sorted {
+                let c = $0.artist.localizedCaseInsensitiveCompare($1.artist)
+                if c != .orderedSame { return c == .orderedAscending }
+                let a = $0.album.localizedCaseInsensitiveCompare($1.album)
+                if a != .orderedSame { return a == .orderedAscending }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .album:
+            return store.tracks.sorted {
+                let a = $0.album.localizedCaseInsensitiveCompare($1.album)
+                if a != .orderedSame { return a == .orderedAscending }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        case .durationDesc:
+            return store.tracks.sorted {
+                if $0.duration != $1.duration { return $0.duration > $1.duration }
+                return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending
+            }
+        }
     }
 
     private var allSongsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    allSongsExpanded.toggle()
+            HStack(spacing: 8) {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        allSongsExpanded.toggle()
+                    }
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("All Songs")
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                        Text("\(store.tracks.count)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                HStack(spacing: 8) {
-                    Text("All Songs")
-                        .font(.title3.bold())
-                        .foregroundStyle(.primary)
-                    Text("\(store.tracks.count)")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Spacer()
+                .buttonStyle(.plain)
+
+                if allSongsExpanded {
+                    Menu {
+                        ForEach(JamSongSortOrder.allCases) { order in
+                            Button {
+                                songSortRaw = order.rawValue
+                            } label: {
+                                if songSortOrder == order {
+                                    Label(order.label, systemImage: "checkmark")
+                                } else {
+                                    Text(order.label)
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.up.arrow.down")
+                                .font(.caption.weight(.semibold))
+                            Text(songSortOrder.shortLabel)
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(playback.themeAccentColor)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(playback.themeAccentColor.opacity(0.14), in: Capsule())
+                    }
+                }
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        allSongsExpanded.toggle()
+                    }
+                } label: {
                     Image(systemName: allSongsExpanded ? "chevron.up" : "chevron.down")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 6)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 16)
 
             if allSongsExpanded {
                 let songs = sortedAllSongs
@@ -352,11 +474,45 @@ struct NativeHomeView: View {
     // MARK: - Artists Grid Mode
 
     private var artistsGridContent: some View {
-        let artists = store.allArtists
+        let artists = artistSortDescending ? Array(store.allArtists.reversed()) : store.allArtists
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Artists")
-                .font(.title2.bold())
-                .padding(.horizontal, 16)
+            HStack {
+                Text("Artists")
+                    .font(.title2.bold())
+                Spacer()
+                Menu {
+                    Button {
+                        artistSortDescending = false
+                    } label: {
+                        if !artistSortDescending {
+                            Label("Name (A–Z)", systemImage: "checkmark")
+                        } else {
+                            Text("Name (A–Z)")
+                        }
+                    }
+                    Button {
+                        artistSortDescending = true
+                    } label: {
+                        if artistSortDescending {
+                            Label("Name (Z–A)", systemImage: "checkmark")
+                        } else {
+                            Text("Name (Z–A)")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption.weight(.semibold))
+                        Text(artistSortDescending ? "Z–A" : "A–Z")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(playback.themeAccentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(playback.themeAccentColor.opacity(0.14), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
 
             LazyVGrid(columns: twoColumns, spacing: 16) {
                 ForEach(artists, id: \.self) { artistName in
@@ -376,12 +532,60 @@ struct NativeHomeView: View {
 
     // MARK: - Albums Grid Mode
 
+    private var sortedAlbums: [JamAlbumSummary] {
+        let base = store.allAlbums
+        switch albumSortOrder {
+        case .nameAsc:
+            return base
+        case .nameDesc:
+            return Array(base.reversed())
+        case .artistAsc:
+            return base.sorted {
+                let c = $0.artist.localizedCaseInsensitiveCompare($1.artist)
+                if c != .orderedSame { return c == .orderedAscending }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        case .trackCountDesc:
+            return base.sorted {
+                if $0.trackCount != $1.trackCount { return $0.trackCount > $1.trackCount }
+                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+            }
+        }
+    }
+
     private var albumsGridContent: some View {
-        let albums = store.allAlbums
+        let albums = sortedAlbums
         return VStack(alignment: .leading, spacing: 14) {
-            Text("Albums")
-                .font(.title2.bold())
-                .padding(.horizontal, 16)
+            HStack {
+                Text("Albums")
+                    .font(.title2.bold())
+                Spacer()
+                Menu {
+                    ForEach(JamAlbumSortOrder.allCases) { order in
+                        Button {
+                            albumSortRaw = order.rawValue
+                        } label: {
+                            if albumSortOrder == order {
+                                Label(order.label, systemImage: "checkmark")
+                            } else {
+                                Text(order.label)
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.up.arrow.down")
+                            .font(.caption.weight(.semibold))
+                        Text(albumSortOrder.label)
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(playback.themeAccentColor)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(playback.themeAccentColor.opacity(0.14), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 16)
 
             LazyVGrid(columns: twoColumns, spacing: 16) {
                 ForEach(albums) { album in

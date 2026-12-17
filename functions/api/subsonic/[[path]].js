@@ -26,7 +26,7 @@ export async function onRequest(context) {
 
   for (const [key, value] of url.searchParams.entries()) {
     if (key !== 'token') {
-      targetUrl.searchParams.set(key, value);
+      targetUrl.searchParams.append(key, value);
     }
   }
 

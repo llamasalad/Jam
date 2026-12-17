@@ -432,8 +432,11 @@ struct ExpandedPlayerView: View {
                 }
                 .padding()
                 .sheet(isPresented: $showQueue) {
-                    QueueView()
-                        .presentationDragIndicator(.visible)
+                    QueueView(onDismissAll: {
+                        showQueue = false
+                        dismiss()
+                    })
+                    .presentationDragIndicator(.visible)
                 }
             }
             .padding(.top, 50)
@@ -942,7 +945,10 @@ struct FullLyricsView: View {
 }
 
 struct QueueView: View {
+    var onDismissAll: (() -> Void)? = nil
+
     private var state: PlaybackStateManager { .shared }
+    private var store: LibraryStore { .shared }
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -951,7 +957,7 @@ struct QueueView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                HStack(alignment: .center) {
+                HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Up Next")
                             .font(.title3.bold())
@@ -962,10 +968,29 @@ struct QueueView: View {
                         }
                     }
                     Spacer()
+                    if state.queue.count > 1 {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                state.clearQueue()
+                            }
+                        } label: {
+                            Text("Clear")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.primary.opacity(0.08), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear queue")
+                    }
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 20))
-                            .frame(width: 44, height: 44)
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 32, height: 32)
+                            .background(Color.primary.opacity(0.08))
+                            .clipShape(Circle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -986,10 +1011,15 @@ struct QueueView: View {
                         } else {
                             ForEach(Array(state.queue.enumerated()), id: \.offset) { index, item in
                                 let isActive = index == state.queueIndex
+                                let trackId = (item["id"] as? String) ?? ""
+                                let resolvedTrack = store.tracks.first(where: { $0.id == trackId })
+                                    ?? state.queueTrack(at: index)
                                 QueueRowView(
                                     title: (item["title"] as? String) ?? "Unknown",
                                     artist: (item["artist"] as? String) ?? "",
+                                    album: (item["album"] as? String) ?? "",
                                     coverUrl: (item["coverUrl"] as? String) ?? "",
+                                    track: resolvedTrack,
                                     isActive: isActive,
                                     isPlaying: state.isPlaying,
                                     accentColor: state.themeAccentColor,
@@ -998,6 +1028,22 @@ struct QueueView: View {
                                     },
                                     onRemove: {
                                         state.removeQueueItem(at: index)
+                                    },
+                                    onGoToArtist: { artistName in
+                                        state.openArtistDetail(named: artistName)
+                                        if let onDismissAll {
+                                            onDismissAll()
+                                        } else {
+                                            dismiss()
+                                        }
+                                    },
+                                    onGoToAlbum: { albumName, artistName in
+                                        state.openAlbumDetail(named: albumName, artist: artistName.isEmpty ? nil : artistName)
+                                        if let onDismissAll {
+                                            onDismissAll()
+                                        } else {
+                                            dismiss()
+                                        }
                                     }
                                 )
                                 .id(index)
@@ -1044,12 +1090,18 @@ struct QueueView: View {
 private struct QueueRowView: View {
     let title: String
     let artist: String
+    let album: String
     let coverUrl: String
+    let track: JamTrack?
     let isActive: Bool
     let isPlaying: Bool
     let accentColor: Color
     let onTap: () -> Void
     let onRemove: () -> Void
+    let onGoToArtist: (String) -> Void
+    let onGoToAlbum: (String, String) -> Void
+
+    private var store: LibraryStore { .shared }
 
     private var artworkURL: URL? {
         coverUrl.isEmpty ? nil : URL(string: coverUrl)
@@ -1107,6 +1159,61 @@ private struct QueueRowView: View {
             }
         }
         .padding(.vertical, 2)
+        .contextMenu {
+            if let track {
+                if !track.isPreview {
+                    AddToPlaylistMenuView(track: track)
+                    Button {
+                        _ = Task { await store.toggleStar(for: track, in: "") }
+                    } label: {
+                        Label(
+                            track.starred ? "Remove from Favorites" : "Add to Favorites",
+                            systemImage: track.starred ? "star.slash" : "star"
+                        )
+                    }
+                    if !artist.isEmpty {
+                        Button {
+                            onGoToArtist(artist)
+                        } label: {
+                            Label("Go to Artist", systemImage: "person.wave.2")
+                        }
+                    }
+                    if !album.isEmpty {
+                        Button {
+                            onGoToAlbum(album, artist)
+                        } label: {
+                            Label("Go to Album", systemImage: "square.stack")
+                        }
+                    }
+                } else {
+                    let isWishlisted = store.isWishlisted(id: track.id)
+                    if isWishlisted {
+                        Button(role: .destructive) {
+                            _ = Task { await store.removeFromWishlist(id: track.id) }
+                        } label: {
+                            Label("Remove from Wishlist", systemImage: "bookmark.slash")
+                        }
+                        .tint(.red)
+                    } else {
+                        Button {
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                            _ = Task { await store.addToWishlist(track) }
+                        } label: {
+                            Label("Add to Wishlist", systemImage: "bookmark")
+                        }
+                    }
+                }
+            }
+            if !isActive {
+                if track != nil {
+                    Divider()
+                }
+                Button(role: .destructive, action: onRemove) {
+                    Label("Remove from Queue", systemImage: "trash")
+                }
+                .tint(.red)
+            }
+        }
     }
 }
 

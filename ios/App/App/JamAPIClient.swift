@@ -337,6 +337,23 @@ final class JamAPIClient {
         }
     }
 
+    func replacePlaylistTracks(playlistId: String, trackIds: [String]) async throws {
+        var req = try makeRequest(path: "/api/subsonic/createPlaylist", method: "POST")
+        req.setValue("application/x-www-form-urlencoded; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        var comps = URLComponents()
+        var items = [URLQueryItem(name: "playlistId", value: playlistId)]
+        for tid in trackIds {
+            items.append(URLQueryItem(name: "songId", value: tid))
+        }
+        comps.queryItems = items
+        req.httpBody = (comps.percentEncodedQuery ?? "").data(using: .utf8)
+        let data = try await send(req)
+        let env = try JSONDecoder().decode(SubsonicEnvelope<SubsonicStatusBody>.self, from: data)
+        if env.subsonicResponse?.status == "failed" {
+            throw JamAPIError.subsonicFailed
+        }
+    }
+
     func starTrack(id: String, starred: Bool) async throws {
         let path = starred ? "/api/subsonic/star" : "/api/subsonic/unstar"
         let req = try makeRequest(path: path, queryItems: [URLQueryItem(name: "id", value: id)])

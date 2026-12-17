@@ -256,6 +256,7 @@ struct NativePlaylistDetailView: View {
     @State private var showPhotoPicker = false
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var isUploadingImage = false
+    @State private var isReordering = false
 
     private var isWishlist: Bool {
         playlist.id == "smart:wishlist"
@@ -320,31 +321,52 @@ struct NativePlaylistDetailView: View {
             tracksSection
         }
         .listStyle(.plain)
+        .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !livePlaylist.isSmart {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Button {
-                            renameText = livePlaylist.name
-                            showRenameAlert = true
-                        } label: {
-                            Label("Rename", systemImage: "pencil")
+                    if isReordering {
+                        Button("Done") {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isReordering = false
+                            }
                         }
-                        Button {
-                            showPhotoPicker = true
+                        .fontWeight(.semibold)
+                    } else {
+                        Menu {
+                            Button {
+                                renameText = livePlaylist.name
+                                showRenameAlert = true
+                            } label: {
+                                Label("Rename", systemImage: "pencil")
+                            }
+                            Button {
+                                showPhotoPicker = true
+                            } label: {
+                                Label("Change Image", systemImage: "photo")
+                            }
+                            if tracks.count > 1 {
+                                Button {
+                                    withAnimation(.easeInOut(duration: 0.2)) {
+                                        showSearchBar = false
+                                        filterText = ""
+                                        isReordering = true
+                                    }
+                                } label: {
+                                    Label("Reorder Songs", systemImage: "arrow.up.arrow.down")
+                                }
+                            }
+                            Button(role: .destructive) {
+                                showDeleteConfirm = true
+                            } label: {
+                                Label("Delete Playlist", systemImage: "trash")
+                            }
+                            .tint(.red)
                         } label: {
-                            Label("Change Image", systemImage: "photo")
+                            Image(systemName: "ellipsis.circle")
                         }
-                        Button(role: .destructive) {
-                            showDeleteConfirm = true
-                        } label: {
-                            Label("Delete Playlist", systemImage: "trash")
-                        }
-                        .tint(.red)
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
                     }
                 }
             }
@@ -420,6 +442,7 @@ struct NativePlaylistDetailView: View {
                         isPlaying: playback.isPlaying,
                         showDuration: !isWishlist,
                         showRemoveAction: isWishlist || (!playlist.isSmart && filterText.isEmpty),
+                        removeActionLabel: isWishlist ? "Remove from Wishlist" : "Remove from Playlist",
                         showInLibraryBadge: isWishlist
                             ? store.isInLibraryForWishlist(track)
                             : (isHitsOrWishlist && store.isInLibrary(track)),
@@ -441,6 +464,12 @@ struct NativePlaylistDetailView: View {
                         },
                         onRemove: removeAction(for: track, at: index)
                     )
+                    .moveDisabled(livePlaylist.isSmart || !filterText.isEmpty)
+                    .deleteDisabled(true)
+                }
+                .onMove { source, destination in
+                    guard !livePlaylist.isSmart && filterText.isEmpty else { return }
+                    _ = Task { await store.reorderTracks(in: playlist.id, from: source, to: destination) }
                 }
             }
         }
@@ -495,6 +524,7 @@ struct NativePlaylistDetailView: View {
                             showDeezerSearch = true
                         } else {
                             withAnimation(.easeInOut(duration: 0.2)) {
+                                isReordering = false
                                 showSearchBar.toggle()
                                 if !showSearchBar { filterText = "" }
                             }

@@ -11,6 +11,7 @@ struct TrackRowView: View {
     var showGoToArtist: Bool = true
     var showGoToAlbum: Bool = true
     var showRemoveAction: Bool = false
+    var removeActionLabel: String = "Remove from Playlist"
     var showInLibraryBadge: Bool = false
     var currentPlaylistId: String? = nil
     let onTap: () -> Void
@@ -116,11 +117,30 @@ struct TrackRowView: View {
                         Label("Go to Album", systemImage: "square.stack")
                     }
                 }
+            } else if !showRemoveAction {
+                let isWishlisted = LibraryStore.shared.isWishlisted(id: track.id)
+                if isWishlisted {
+                    Button(role: .destructive) {
+                        _ = Task { await LibraryStore.shared.removeFromWishlist(id: track.id) }
+                    } label: {
+                        Label("Remove from Wishlist", systemImage: "bookmark.slash")
+                    }
+                    .tint(.red)
+                } else {
+                    Button {
+                        UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        _ = Task { await LibraryStore.shared.addToWishlist(track) }
+                    } label: {
+                        Label("Add to Wishlist", systemImage: "bookmark")
+                    }
+                }
             }
             if showRemoveAction, let onRemove {
-                Divider()
+                if !track.isPreview {
+                    Divider()
+                }
                 Button(role: .destructive, action: onRemove) {
-                    Label("Remove from Playlist", systemImage: "trash")
+                    Label(removeActionLabel, systemImage: "trash")
                 }
                 .tint(.red)
             }
