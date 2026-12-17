@@ -224,7 +224,6 @@ enum WordSyncedLyricsClient {
 
         for syl in syllables {
             let trimmed = syl.text.trimmingCharacters(in: .whitespaces)
-            let hasTrailingSpace = syl.text.hasSuffix(" ") || syl.text.hasSuffix("\t")
             let cleanSyl = LyricSyllable(
                 id: syl.id,
                 text: trimmed,
