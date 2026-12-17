@@ -203,10 +203,10 @@ enum WordSyncedLyricsClient {
                 }
             }
 
-            let wordGroups = groupIntoWords(mainSyllables)
-            let bgWordGroups = groupIntoWords(bgSyllables)
-
             let fallbackText = (entry["text"] as? String) ?? ""
+            let wordGroups = groupIntoWords(mainSyllables, fallbackLineText: fallbackText)
+            let bgWordGroups = groupIntoWords(bgSyllables, fallbackLineText: "")
+
             let displayText: String
             if !fallbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 displayText = fallbackText
@@ -271,31 +271,69 @@ enum WordSyncedLyricsClient {
         return result
     }
 
-    /// Groups multi-syllable words (`part == true` or no trailing space) so a single word
-    /// never wraps across two lines while preserving per-syllable sweep timings.
-    private static func groupIntoWords(_ syllables: [LyricSyllable]) -> [LyricWordGroup] {
+    /// Groups multi-syllable words using boundary whitespace (matching am-lyrics.js) with
+    /// a `part` / line-space fallback for providers that strip whitespace from syllables.
+    private static func groupIntoWords(
+        _ syllables: [LyricSyllable],
+        fallbackLineText: String
+    ) -> [LyricWordGroup] {
         guard !syllables.isEmpty else { return [] }
+
+        let hasAnyBoundaryWhitespace = syllables.contains {
+            $0.text.first?.isWhitespace == true || $0.text.last?.isWhitespace == true
+        }
+
         var groups: [LyricWordGroup] = []
         var current: [LyricSyllable] = []
 
-        for syl in syllables {
-            let trimmed = syl.text.trimmingCharacters(in: .whitespaces)
-            let cleanSyl = LyricSyllable(
-                id: syl.id,
-                text: trimmed,
-                startTime: syl.startTime,
-                endTime: syl.endTime,
-                isPart: syl.isPart,
-                isBackground: syl.isBackground
-            )
+        if hasAnyBoundaryWhitespace {
+            for i in 0..<syllables.count {
+                let syl = syllables[i]
+                let trimmed = syl.text.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty {
+                    current.append(LyricSyllable(
+                        id: syl.id,
+                        text: trimmed,
+                        startTime: syl.startTime,
+                        endTime: syl.endTime,
+                        isPart: syl.isPart,
+                        isBackground: syl.isBackground
+                    ))
+                }
 
-            if !cleanSyl.text.isEmpty {
-                current.append(cleanSyl)
+                let nextSyl = (i + 1 < syllables.count) ? syllables[i + 1] : nil
+                let endsWithSpace = syl.text.last?.isWhitespace == true
+                let nextStartsWithSpace = nextSyl?.text.first?.isWhitespace == true
+
+                if (nextSyl == nil || endsWithSpace || nextStartsWithSpace) && !current.isEmpty {
+                    groups.append(LyricWordGroup(id: groups.count, syllables: current))
+                    current = []
+                }
             }
+        } else {
+            let anyHasPart = syllables.contains(where: \.isPart)
+            let lineHasSpaces = fallbackLineText
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .contains(where: \.isWhitespace)
 
-            if !syl.isPart && !current.isEmpty {
-                groups.append(LyricWordGroup(id: groups.count, syllables: current))
-                current = []
+            for syl in syllables {
+                let trimmed = syl.text.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty {
+                    current.append(LyricSyllable(
+                        id: syl.id,
+                        text: trimmed,
+                        startTime: syl.startTime,
+                        endTime: syl.endTime,
+                        isPart: syl.isPart,
+                        isBackground: syl.isBackground
+                    ))
+                }
+
+                let shouldBreak = anyHasPart ? !syl.isPart : lineHasSpaces
+                if shouldBreak && !current.isEmpty {
+                    groups.append(LyricWordGroup(id: groups.count, syllables: current))
+                    current = []
+                }
             }
         }
 

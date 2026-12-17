@@ -861,7 +861,7 @@ struct FullLyricsView: View {
             .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                HStack {
+                HStack(spacing: 8) {
                     Button(action: { state.togglePlayPause() }) {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
                             .font(.system(size: 20))
@@ -870,6 +870,23 @@ struct FullLyricsView: View {
                             .frame(width: 44, height: 44)
                     }
                     .buttonStyle(TransportButtonStyle())
+
+                    if !state.isPreview && (state.hasWordSyncedLyrics || !state.wordSyncedLyricsEnabled) {
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                state.toggleWordSyncedLyrics()
+                            }
+                        } label: {
+                            Image(systemName: "music.mic")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(state.wordSyncedLyricsEnabled ? state.themeAccentColor : .white.opacity(0.45))
+                                .frame(width: 44, height: 44)
+                        }
+                        .buttonStyle(TransportButtonStyle())
+                        .accessibilityLabel(state.wordSyncedLyricsEnabled ? "Switch to LRCLIB lyrics" : "Enable word-by-word lyrics")
+                    }
+
                     Spacer()
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark")
@@ -969,30 +986,6 @@ struct FullLyricsView: View {
                         }
                     }
                 }
-            }
-        }
-        .overlay(alignment: .bottomTrailing) {
-            if !state.isPreview && (state.hasWordSyncedLyrics || !state.wordSyncedLyricsEnabled) {
-                Button {
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                    withAnimation(.easeInOut(duration: 0.2)) {
-                        state.toggleWordSyncedLyrics()
-                    }
-                } label: {
-                    Image(systemName: "music.mic")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(state.wordSyncedLyricsEnabled ? state.themeAccentColor : .white.opacity(0.45))
-                        .frame(width: 48, height: 48)
-                        .glassEffect(
-                            state.wordSyncedLyricsEnabled ? .regular.tint(state.themeAccentColor.opacity(0.22)) : .regular,
-                            in: Circle()
-                        )
-                        .contentShape(Circle())
-                }
-                .buttonStyle(TransportButtonStyle())
-                .accessibilityLabel(state.wordSyncedLyricsEnabled ? "Switch to LRCLIB lyrics" : "Enable word-by-word lyrics")
-                .padding(.trailing, 20)
-                .padding(.bottom, 24)
             }
         }
     }
