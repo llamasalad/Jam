@@ -897,20 +897,22 @@ struct FullLyricsView: View {
                                     let isNextUp = state.activeLyricIndex != nil && index == (state.activeLyricIndex! + 1)
                                     let isFirstPending = state.activeLyricIndex == nil && index == 0
 
-                                    FullLyricLineRow(
-                                        line: line,
-                                        isActive: isActive,
-                                        shouldRunLiveClock: line.isWordSynced && (isActive || isNextUp || isFirstPending),
-                                        isPlaying: state.isPlaying
-                                    )
-                                    .id(index)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
+                                    Button {
                                         if !line.isPlain && line.startTime >= 0 {
                                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                             state.performSeek(to: line.startTime)
                                         }
+                                    } label: {
+                                        FullLyricLineRow(
+                                            line: line,
+                                            isActive: isActive,
+                                            shouldRunLiveClock: line.isWordSynced && (isActive || isNextUp || isFirstPending),
+                                            isPlaying: state.isPlaying
+                                        )
+                                        .contentShape(Rectangle())
                                     }
+                                    .buttonStyle(.plain)
+                                    .id(index)
                                     .onAppear {
                                         visibleTracker.lines.insert(index)
                                     }
@@ -922,7 +924,7 @@ struct FullLyricsView: View {
                                             let isPreviousVisible = index > 0 && visibleTracker.lines.contains(index - 1)
                                             let isCurrentVisible = visibleTracker.lines.contains(index)
                                             if index == 0 || isPreviousVisible || isCurrentVisible {
-                                                withAnimation(.easeInOut(duration: 0.35)) {
+                                                withAnimation(.spring(response: 0.55, dampingFraction: 0.78)) {
                                                     proxy.scrollTo(index, anchor: .center)
                                                 }
                                             }
@@ -955,33 +957,29 @@ struct FullLyricsView: View {
                     }
                 }
             }
-
+        }
+        .overlay(alignment: .bottomTrailing) {
             if !state.isPreview {
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        Button {
-                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                state.toggleWordSyncedLyrics()
-                            }
-                        } label: {
-                            Image(systemName: "music.mic")
-                                .font(.system(size: 19, weight: .semibold))
-                                .foregroundStyle(state.wordSyncedLyricsEnabled ? state.themeAccentColor : .white.opacity(0.45))
-                                .frame(width: 48, height: 48)
-                                .glassEffect(
-                                    state.wordSyncedLyricsEnabled ? .regular.tint(state.themeAccentColor.opacity(0.22)) : .regular,
-                                    in: Circle()
-                                )
-                        }
-                        .buttonStyle(TransportButtonStyle())
-                        .accessibilityLabel(state.wordSyncedLyricsEnabled ? "Switch to LRCLIB lyrics" : "Enable word-by-word lyrics")
-                        .padding(.trailing, 20)
-                        .padding(.bottom, 24)
+                Button {
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        state.toggleWordSyncedLyrics()
                     }
+                } label: {
+                    Image(systemName: "music.mic")
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundStyle(state.wordSyncedLyricsEnabled ? state.themeAccentColor : .white.opacity(0.45))
+                        .frame(width: 48, height: 48)
+                        .glassEffect(
+                            state.wordSyncedLyricsEnabled ? .regular.tint(state.themeAccentColor.opacity(0.22)) : .regular,
+                            in: Circle()
+                        )
+                        .contentShape(Circle())
                 }
+                .buttonStyle(TransportButtonStyle())
+                .accessibilityLabel(state.wordSyncedLyricsEnabled ? "Switch to LRCLIB lyrics" : "Enable word-by-word lyrics")
+                .padding(.trailing, 20)
+                .padding(.bottom, 24)
             }
         }
     }
@@ -1042,8 +1040,8 @@ private struct FullLyricLineRow: View {
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: frameAlignment)
-                .scaleEffect(liveActive ? 1.0 : 0.97, anchor: line.isOppositeTurn ? .trailing : .leading)
-                .animation(.easeOut(duration: 0.25), value: liveActive)
+                .scaleEffect(liveActive ? 1.0 : 0.95, anchor: line.isOppositeTurn ? .trailing : .leading)
+                .animation(.spring(response: 0.45, dampingFraction: 0.72), value: liveActive)
             }
         } else {
             VStack(alignment: flowAlignment, spacing: 8) {
@@ -1083,9 +1081,26 @@ private struct FullLyricLineRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: frameAlignment)
-            .scaleEffect((isActive || line.isPlain) ? 1.0 : 0.97, anchor: line.isOppositeTurn ? .trailing : .leading)
-            .animation(.easeOut(duration: 0.22), value: isActive)
+            .scaleEffect((isActive || line.isPlain) ? 1.0 : 0.95, anchor: line.isOppositeTurn ? .trailing : .leading)
+            .animation(.spring(response: 0.45, dampingFraction: 0.72), value: isActive)
         }
+    }
+}
+
+private enum AmLyricsSpring {
+    /// Underdamped harmonic spring settling from 1 -> 0 (ported from am-lyrics.js sampleSpring).
+    static func position(elapsed t: Double, omega: Double = 6.2, damping: Double = 3.2) -> Double {
+        guard t > 0 else { return 1.0 }
+        let wd = sqrt(max(omega * omega - damping * damping, 0.0001))
+        let decay = exp(-damping * t)
+        return decay * (cos(wd * t) + (damping / wd) * sin(wd * t))
+    }
+
+    /// Critically damped rise curve 0 -> 1 (ported from am-lyrics.js springProgress).
+    static func progress(elapsed t: Double, duration: Double) -> Double {
+        guard t > 0 else { return 0.0 }
+        let x = (2.0 * Double.pi * t) / max(0.001, duration)
+        return 1.0 - (1.0 + x) * exp(-x)
     }
 }
 
@@ -1105,11 +1120,24 @@ private struct WordSyncedLineContent: View {
             alignment: alignment
         ) {
             ForEach(words) { word in
-                let wordDur = max(word.endTime - word.startTime, 0.08)
-                let wordProg = min(max((now - word.startTime) / wordDur, 0.0), 1.0)
-                let lift: CGFloat = (wordProg > 0.0 && wordProg < 1.0)
-                    ? -2.0 * CGFloat(sin(wordProg * Double.pi))
+                let wordDur = max(word.endTime - word.startTime, 0.12)
+                let elapsed = now - word.startTime
+                let isStarted = elapsed > 0
+
+                // Underdamped spring float (overshoots gently then floats at rest)
+                let rise = isStarted ? (1.0 - AmLyricsSpring.position(elapsed: elapsed)) : 0.0
+
+                // Sustained vocal swell & pulse (stronger on longer held notes)
+                let sustain = min(max((wordDur - 0.35) / 0.75, 0.0), 1.0)
+                let pulseWindow = min(2.2, max(wordDur * 0.9, 0.45))
+                let pulse = isStarted
+                    ? AmLyricsSpring.progress(elapsed: elapsed, duration: pulseWindow)
+                        * (1.0 - AmLyricsSpring.progress(elapsed: elapsed - wordDur * 0.75, duration: pulseWindow))
                     : 0.0
+
+                let floatY: CGFloat = -3.5 * CGFloat(rise) - CGFloat(3.0 * (0.35 + 0.65 * sustain) * pulse)
+                let scale: CGFloat = 1.0 + CGFloat((0.035 + 0.075 * sustain) * pulse)
+                let glow: Double = min(max(pulse * (0.5 + 0.5 * sustain), 0.0), 1.0)
 
                 HStack(spacing: 0) {
                     ForEach(word.syllables) { syl in
@@ -1121,7 +1149,9 @@ private struct WordSyncedLineContent: View {
                         )
                     }
                 }
-                .offset(y: lift)
+                .scaleEffect(scale)
+                .offset(y: floatY)
+                .shadow(color: .white.opacity(0.55 * glow), radius: CGFloat(9.0 * glow))
             }
         }
     }
@@ -1148,8 +1178,8 @@ private struct SyllableSweepText: View {
         } else if progress >= 0.999 {
             base.foregroundStyle(.white)
         } else {
-            let trail = max(0.0, progress - 0.10)
-            let lead = min(1.0, progress + 0.14)
+            let trail = max(0.0, progress - 0.16)
+            let lead = min(1.0, progress + 0.22)
             base
                 .opacity(0)
                 .overlay(

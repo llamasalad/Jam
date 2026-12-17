@@ -7,6 +7,7 @@ struct TrackRowView: View {
     let isPlaying: Bool
     var showArtwork: Bool = true
     var showArtist: Bool = true
+    var showAlbumInSubtitle: Bool = false
     var showDuration: Bool = true
     var showGoToArtist: Bool = true
     var showGoToAlbum: Bool = true
@@ -22,6 +23,15 @@ struct TrackRowView: View {
     var onRemove: (() -> Void)? = nil
 
     private var playback: PlaybackStateManager { .shared }
+
+    private var subtitleText: String {
+        let artistPart = (showArtist && !track.artist.isEmpty) ? track.artist : ""
+        let albumPart = (showAlbumInSubtitle && !track.album.isEmpty) ? track.album : ""
+        if !artistPart.isEmpty && !albumPart.isEmpty {
+            return "\(artistPart) · \(albumPart)"
+        }
+        return artistPart.isEmpty ? albumPart : artistPart
+    }
 
     var body: some View {
         Button(action: onTap) {
@@ -52,10 +62,10 @@ struct TrackRowView: View {
                         }
                     }
 
-                    if (showArtist && !track.artist.isEmpty) || showInLibraryBadge {
+                    if !subtitleText.isEmpty || showInLibraryBadge {
                         HStack(spacing: 6) {
-                            if showArtist && !track.artist.isEmpty {
-                                Text(track.artist)
+                            if !subtitleText.isEmpty {
+                                Text(subtitleText)
                                     .font(.subheadline)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)

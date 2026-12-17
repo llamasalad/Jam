@@ -446,6 +446,7 @@ struct NativeHomeView: View {
                             track: track,
                             isActive: playback.currentTrackId == track.id,
                             isPlaying: playback.isPlaying,
+                            showAlbumInSubtitle: songSortOrder == .album,
                             onTap: {
                                 playback.playTrack(id: track.id, queueIds: songs.map(\.id), shuffled: false)
                             },
