@@ -563,17 +563,19 @@ final class LibraryStore {
 
     func loadTracksLibrary(force: Bool = false) async {
         if isLoadingTracks && !force { return }
-        if !force && !tracks.isEmpty { return }
+        let needsReplayGainMigration = UserDefaults.standard.integer(forKey: "jam_native_tracks_cache_version") < 2
+        if !force && !tracks.isEmpty && !needsReplayGainMigration { return }
         guard await ensureAuthToken() else { return }
 
         isLoadingTracks = true
         defer { isLoadingTracks = false }
 
         do {
-            let fetched = try await JamAPIClient.shared.fetchTracks(forceRefresh: force)
+            let fetched = try await JamAPIClient.shared.fetchTracks(forceRefresh: force || needsReplayGainMigration)
             self.tracks = fetched
             rebuildLibraryMatchIndex()
             saveTracksToDisk(fetched)
+            UserDefaults.standard.set(2, forKey: "jam_native_tracks_cache_version")
         } catch {
             if tracks.isEmpty {
                 errorMessage = error.localizedDescription

@@ -32,6 +32,10 @@ struct JamTrack: Identifiable, Codable, Hashable {
     let coverArt: String?
     let streamUrl: String?
     let customCoverUrl: String?
+    let trackGain: Double?
+    let albumGain: Double?
+    let trackPeak: Double?
+    let albumPeak: Double?
 
     var isPreview: Bool {
         if let stream = streamUrl, !stream.isEmpty { return true }
@@ -57,7 +61,11 @@ struct JamTrack: Identifiable, Codable, Hashable {
         genre: String = "",
         coverArt: String? = nil,
         streamUrl: String? = nil,
-        customCoverUrl: String? = nil
+        customCoverUrl: String? = nil,
+        trackGain: Double? = nil,
+        albumGain: Double? = nil,
+        trackPeak: Double? = nil,
+        albumPeak: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -70,6 +78,10 @@ struct JamTrack: Identifiable, Codable, Hashable {
         self.coverArt = coverArt
         self.streamUrl = streamUrl
         self.customCoverUrl = customCoverUrl
+        self.trackGain = trackGain
+        self.albumGain = albumGain
+        self.trackPeak = trackPeak
+        self.albumPeak = albumPeak
     }
 }
 
@@ -139,6 +151,13 @@ struct SubsonicStatusBody: Decodable {
     let status: String?
 }
 
+struct SubsonicReplayGainDTO: Decodable {
+    let trackGain: Double?
+    let albumGain: Double?
+    let trackPeak: Double?
+    let albumPeak: Double?
+}
+
 struct SubsonicSongDTO: Decodable {
     let id: String
     let title: String?
@@ -149,6 +168,7 @@ struct SubsonicSongDTO: Decodable {
     let starred: String?
     let genre: String?
     let coverArt: String?
+    let replayGain: SubsonicReplayGainDTO?
 
     func toTrack(forceStarred: Bool = false) -> JamTrack {
         JamTrack(
@@ -160,7 +180,11 @@ struct SubsonicSongDTO: Decodable {
             suffix: suffix ?? "flac",
             starred: forceStarred || (starred != nil && !(starred?.isEmpty ?? true)),
             genre: genre ?? "",
-            coverArt: coverArt ?? id
+            coverArt: coverArt ?? id,
+            trackGain: replayGain?.trackGain,
+            albumGain: replayGain?.albumGain,
+            trackPeak: replayGain?.trackPeak,
+            albumPeak: replayGain?.albumPeak
         )
     }
 }

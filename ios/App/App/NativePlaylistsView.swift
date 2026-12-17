@@ -637,6 +637,7 @@ private struct CreatePlaylistSheetView: View {
     }
 
     var body: some View {
+        let accentColor = playback.themeAccentColor
         NavigationStack {
             VStack(spacing: 24) {
                 VStack(spacing: 12) {
@@ -653,7 +654,7 @@ private struct CreatePlaylistSheetView: View {
                                             VStack(spacing: 8) {
                                                 Image(systemName: "photo.badge.plus")
                                                     .font(.system(size: 36, weight: .medium))
-                                                    .foregroundStyle(playback.themeAccentColor)
+                                                    .foregroundStyle(accentColor)
                                                 Text("Add Image")
                                                     .font(.caption.weight(.medium))
                                                     .foregroundStyle(.secondary)
@@ -668,7 +669,7 @@ private struct CreatePlaylistSheetView: View {
                                 Image(systemName: "pencil.circle.fill")
                                     .font(.title2)
                                     .symbolRenderingMode(.palette)
-                                    .foregroundStyle(.white, playback.themeAccentColor)
+                                    .foregroundStyle(.white, accentColor)
                                     .padding(8)
                             }
                         }
@@ -679,7 +680,7 @@ private struct CreatePlaylistSheetView: View {
                         PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
                             Text(selectedImage == nil ? "Choose Image" : "Change Image")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(playback.themeAccentColor)
+                                .foregroundStyle(accentColor)
                         }
 
                         if selectedImage != nil {

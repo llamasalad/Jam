@@ -152,14 +152,73 @@ final class PlaybackStateManager {
         }
     }
 
+    // MARK: - Equalizer & Volume Normalization Settings
+
+    var eqEnabled: Bool = UserDefaults.standard.bool(forKey: "jam_native_eq_enabled") {
+        didSet {
+            UserDefaults.standard.set(eqEnabled, forKey: "jam_native_eq_enabled")
+            syncDSPSettings()
+        }
+    }
+
+    var eqPresetId: String = UserDefaults.standard.string(forKey: "jam_native_eq_preset") ?? "flat" {
+        didSet {
+            UserDefaults.standard.set(eqPresetId, forKey: "jam_native_eq_preset")
+        }
+    }
+
+    var eqBands: [Double] = {
+        if let saved = UserDefaults.standard.array(forKey: "jam_native_eq_bands") as? [Double],
+           saved.count == JamEQPreset.bandCount {
+            return saved
+        }
+        return JamEQPreset.flat.gains
+    }() {
+        didSet {
+            UserDefaults.standard.set(eqBands, forKey: "jam_native_eq_bands")
+            syncDSPSettings()
+        }
+    }
+
+    var replayGainModeRaw: String = UserDefaults.standard.string(forKey: "jam_native_rg_mode") ?? ReplayGainMode.off.rawValue {
+        didSet {
+            UserDefaults.standard.set(replayGainModeRaw, forKey: "jam_native_rg_mode")
+            syncDSPSettings()
+        }
+    }
+
+    var replayGainMode: ReplayGainMode {
+        get { ReplayGainMode(rawValue: replayGainModeRaw) ?? .off }
+        set { replayGainModeRaw = newValue.rawValue }
+    }
+
+    var volumeNormalizationEnabled: Bool {
+        get { replayGainMode != .off }
+        set { replayGainMode = newValue ? .track : .off }
+    }
+
+    var hasActiveAudioDSP: Bool {
+        eqEnabled || volumeNormalizationEnabled
+    }
+
     // MARK: - Lyrics State
 
     var currentLyric: String = ""
     var nextLyric: String = ""
     var fullLyrics: [[String: Any]] = []
+    var lyricLines: [LyricLineItem] = []
+    var hasWordSyncedLyrics: Bool = false
+    var wordSyncedLyricsEnabled: Bool = (UserDefaults.standard.object(forKey: "jam_native_word_synced_lyrics") as? Bool) ?? true {
+        didSet {
+            UserDefaults.standard.set(wordSyncedLyricsEnabled, forKey: "jam_native_word_synced_lyrics")
+        }
+    }
     var activeLyricIndex: Int? = nil
     var isFetchingLyrics: Bool = false
     var lyricsFetchFailed: Bool = false
+
+    @ObservationIgnored private var wordLyricsCache: [String: [LyricLineItem]] = [:]
+    @ObservationIgnored private var lrcLyricsCache: [String: [LyricLineItem]] = [:]
 
     // MARK: - Queue State
 
@@ -197,7 +256,39 @@ final class PlaybackStateManager {
     }
 
     private init() {
+        syncDSPSettings()
         wireAudioEngineCallbacks()
+    }
+
+    func syncDSPSettings() {
+        AudioDSPSettingsStore.shared.update(
+            eqEnabled: eqEnabled,
+            bandGains: eqBands,
+            replayGainMode: volumeNormalizationEnabled ? .track : .off,
+            preampDb: 0.0,
+            fallbackGainDb: -4.0,
+            preventClipping: true
+        )
+        engine.refreshAudioMixes()
+    }
+
+    func selectEQPreset(_ preset: JamEQPreset) {
+        eqPresetId = preset.id
+        eqBands = preset.gains
+    }
+
+    func setEQBand(at index: Int, gainDb: Double) {
+        guard index >= 0 && index < eqBands.count else { return }
+        let clamped = (min(max(gainDb, -12.0), 12.0) * 2.0).rounded() / 2.0
+        var updated = eqBands
+        updated[index] = clamped
+        eqPresetId = "custom"
+        eqBands = updated
+    }
+
+    func resetEQ() {
+        eqPresetId = JamEQPreset.flat.id
+        eqBands = JamEQPreset.flat.gains
     }
 
     private func wireAudioEngineCallbacks() {
@@ -329,25 +420,33 @@ final class PlaybackStateManager {
     }
 
     private func makePlaybackMeta(for track: JamTrack) -> NativeTrackPlaybackMeta {
-        let coverStr = JamAPIClient.shared.coverArtURL(for: track, size: 500)?.absoluteString ?? ""
-        let canvasStr = canvasURLString(for: track) ?? ""
+        let freshTrack = track.isPreview ? track : (LibraryStore.shared.tracks.first(where: { $0.id == track.id }) ?? track)
+        let coverStr = JamAPIClient.shared.coverArtURL(for: freshTrack, size: 500)?.absoluteString ?? ""
+        let canvasStr = canvasURLString(for: freshTrack) ?? ""
         let isStarred: Bool
-        if track.isPreview {
-            isStarred = LibraryStore.shared.isWishlisted(id: track.id)
+        if freshTrack.isPreview {
+            isStarred = LibraryStore.shared.isWishlisted(id: freshTrack.id)
         } else {
-            isStarred = LibraryStore.shared.tracks.first(where: { $0.id == track.id })?.starred ?? track.starred
+            isStarred = freshTrack.starred
         }
+        let rg = TrackReplayGain(
+            trackGain: freshTrack.trackGain,
+            albumGain: freshTrack.albumGain,
+            trackPeak: freshTrack.trackPeak,
+            albumPeak: freshTrack.albumPeak
+        )
         return NativeTrackPlaybackMeta(
-            trackId: track.id,
-            title: track.title.isEmpty ? "Untitled" : track.title,
-            artist: track.artist,
-            album: track.album,
-            duration: track.duration,
+            trackId: freshTrack.id,
+            title: freshTrack.title.isEmpty ? "Untitled" : freshTrack.title,
+            artist: freshTrack.artist,
+            album: freshTrack.album,
+            duration: freshTrack.duration,
             coverUrl: coverStr,
             canvasUrl: canvasStr,
-            suffix: track.suffix,
+            suffix: freshTrack.suffix,
             starred: isStarred,
-            isPreview: track.isPreview
+            isPreview: freshTrack.isPreview,
+            replayGain: rg
         )
     }
 
@@ -593,7 +692,8 @@ final class PlaybackStateManager {
             canvasUrl: meta.canvasUrl,
             suffix: meta.suffix,
             starred: meta.starred,
-            isPreview: meta.isPreview
+            isPreview: meta.isPreview,
+            replayGain: meta.replayGain
         )
         applyMetadataToState(updatedMeta, resetTime: true)
         isPlaying = true
@@ -730,7 +830,16 @@ final class PlaybackStateManager {
         return JamAPIClient.shared.canvasURL(key: r2Key)?.absoluteString
     }
 
-    // MARK: - Native Lyrics Pipeline (Curated -> /api/lyrics -> LRC Parser)
+    // MARK: - Native Lyrics Pipeline (Word-Synced <-> Curated/LRCLIB)
+
+    func toggleWordSyncedLyrics() {
+        wordSyncedLyricsEnabled.toggle()
+        if let track = currentTrack {
+            Task { [weak self] in
+                await self?.loadLyrics(for: track)
+            }
+        }
+    }
 
     func loadLyrics(for track: JamTrack) async {
         lyricsRequestSeq += 1
@@ -742,85 +851,195 @@ final class PlaybackStateManager {
             return
         }
 
+        let cacheKey = "\(track.artist.lowercased())::\(track.title.lowercased())"
+        let preferWord = wordSyncedLyricsEnabled
+
+        if preferWord, let cachedWord = wordLyricsCache[cacheKey], !cachedWord.isEmpty {
+            isFetchingLyrics = false
+            lyricsFetchFailed = false
+            applyLyricLines(cachedWord)
+            return
+        }
+        if !preferWord, let cachedLrc = lrcLyricsCache[cacheKey], !cachedLrc.isEmpty {
+            isFetchingLyrics = false
+            lyricsFetchFailed = false
+            applyLyricLines(cachedLrc)
+            return
+        }
+
         isFetchingLyrics = true
         lyricsFetchFailed = false
         currentLyric = ""
         nextLyric = ""
         fullLyrics = []
+        lyricLines = []
+        hasWordSyncedLyrics = false
         activeLyricIndex = nil
 
         let rawTitle = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawArtist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let rawAlbum = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        var resolved: LyricsPayloadDTO? = nil
+        if preferWord {
+            async let wordSyncedTask = WordSyncedLyricsClient.fetchWordSyncedLines(
+                title: rawTitle,
+                artist: rawArtist,
+                album: rawAlbum,
+                duration: track.duration
+            )
+            async let fallbackTask = fetchCuratedOrLRCPayload(title: rawTitle, artist: rawArtist, album: rawAlbum)
 
-        if let curated = try? await JamAPIClient.shared.fetchCuratedLyrics(title: rawTitle, artist: rawArtist),
+            if let wordLines = await wordSyncedTask, !wordLines.isEmpty {
+                if reqSeq != lyricsRequestSeq { return }
+                isFetchingLyrics = false
+                lyricsFetchFailed = false
+                wordLyricsCache[cacheKey] = wordLines
+                applyLyricLines(wordLines)
+
+                // Warm the Curated/LRCLIB cache in the background so toggling off is instant
+                if lrcLyricsCache[cacheKey] == nil, let fallbackPayload = await fallbackTask {
+                    if let parsedFallback = buildLines(from: fallbackPayload, totalDuration: track.duration), !parsedFallback.isEmpty {
+                        lrcLyricsCache[cacheKey] = parsedFallback
+                    }
+                }
+                return
+            }
+
+            let fallbackPayload = await fallbackTask
+            if reqSeq != lyricsRequestSeq { return }
+            isFetchingLyrics = false
+
+            guard let payload = fallbackPayload else {
+                lyricsFetchFailed = true
+                return
+            }
+            applyLyricsPayload(payload, totalDuration: track.duration, cacheKey: cacheKey)
+        } else {
+            let fallbackPayload = await fetchCuratedOrLRCPayload(title: rawTitle, artist: rawArtist, album: rawAlbum)
+            if reqSeq != lyricsRequestSeq { return }
+            isFetchingLyrics = false
+
+            guard let payload = fallbackPayload else {
+                lyricsFetchFailed = true
+                return
+            }
+            applyLyricsPayload(payload, totalDuration: track.duration, cacheKey: cacheKey)
+        }
+    }
+
+    private func fetchCuratedOrLRCPayload(title: String, artist: String, album: String) async -> LyricsPayloadDTO? {
+        if let curated = try? await JamAPIClient.shared.fetchCuratedLyrics(title: title, artist: artist),
            curated.exists == true {
             if let data = curated.data {
-                resolved = data
-            } else if let lrclibId = curated.lrclibId {
-                resolved = try? await JamAPIClient.shared.fetchLyricsSearchById(lrclibId)
+                return data
+            } else if let lrclibId = curated.lrclibId,
+                      let byId = try? await JamAPIClient.shared.fetchLyricsSearchById(lrclibId) {
+                return byId
             }
         }
+        if let fetched = try? await JamAPIClient.shared.fetchLyrics(title: title, artist: artist, album: album),
+           fetched.effectiveSynced != nil || fetched.effectivePlain != nil || fetched.instrumental == true {
+            return fetched
+        }
+        return nil
+    }
 
-        if reqSeq != lyricsRequestSeq { return }
-
-        if resolved == nil {
-            if let fetched = try? await JamAPIClient.shared.fetchLyrics(title: rawTitle, artist: rawArtist, album: rawAlbum) {
-                if fetched.effectiveSynced != nil || fetched.effectivePlain != nil || fetched.instrumental == true {
-                    resolved = fetched
+    private func buildLines(from payload: LyricsPayloadDTO, totalDuration: Double) -> [LyricLineItem]? {
+        if let syncedText = payload.effectiveSynced {
+            let parsed = Self.parseLRC(syncedText, totalDuration: totalDuration)
+            if !parsed.isEmpty {
+                return parsed.enumerated().map { idx, dict in
+                    let start = (dict["time"] as? Double) ?? 0
+                    let end = (dict["endTime"] as? Double) ?? (start + 4.0)
+                    let text = (dict["text"] as? String) ?? ""
+                    return LyricLineItem(
+                        id: idx,
+                        startTime: start,
+                        endTime: end,
+                        text: text,
+                        words: [],
+                        backgroundWords: [],
+                        isWordSynced: false,
+                        isOppositeTurn: false,
+                        isPlain: false
+                    )
                 }
             }
         }
-
-        if reqSeq != lyricsRequestSeq { return }
-
-        isFetchingLyrics = false
-
-        guard let payload = resolved else {
-            lyricsFetchFailed = true
-            return
+        if let plainText = payload.effectivePlain {
+            let rawLines = plainText
+                .components(separatedBy: .newlines)
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+            if !rawLines.isEmpty {
+                return rawLines.enumerated().map { idx, text in
+                    LyricLineItem(
+                        id: idx,
+                        startTime: -1.0,
+                        endTime: -1.0,
+                        text: text,
+                        words: [],
+                        backgroundWords: [],
+                        isWordSynced: false,
+                        isOppositeTurn: false,
+                        isPlain: true
+                    )
+                }
+            }
         }
+        return nil
+    }
 
+    private func applyLyricsPayload(_ payload: LyricsPayloadDTO, totalDuration: Double, cacheKey: String) {
         if payload.instrumental == true {
             fullLyrics = []
+            lyricLines = []
+            hasWordSyncedLyrics = false
             currentLyric = "Instrumental"
             nextLyric = ""
             lyricsFetchFailed = false
             return
         }
 
-        if let syncedText = payload.effectiveSynced {
-            let parsed = Self.parseLRC(syncedText, totalDuration: track.duration)
-            if !parsed.isEmpty {
+        if let items = buildLines(from: payload, totalDuration: totalDuration), !items.isEmpty {
+            lrcLyricsCache[cacheKey] = items
+            if items.first?.isPlain == true {
+                lyricLines = items
+                hasWordSyncedLyrics = false
+                fullLyrics = items.map { ["time": -1.0, "text": $0.text] }
+                activeLyricIndex = nil
+                currentLyric = "No synced lyrics available"
+                nextLyric = ""
                 lyricsFetchFailed = false
-                updateFullLyrics(parsed)
-                return
+            } else {
+                lyricsFetchFailed = false
+                applyLyricLines(items)
             }
-        }
-
-        if let plainText = payload.effectivePlain {
-            let plainLines: [[String: Any]] = plainText
-                .components(separatedBy: .newlines)
-                .map { $0.trimmingCharacters(in: .whitespaces) }
-                .filter { !$0.isEmpty }
-                .map { ["time": -1.0, "text": $0] }
-            fullLyrics = plainLines
-            activeLyricIndex = nil
-            currentLyric = "No synced lyrics available"
-            nextLyric = ""
-            lyricsFetchFailed = plainLines.isEmpty
             return
         }
 
         lyricsFetchFailed = true
     }
 
+    private func applyLyricLines(_ items: [LyricLineItem]) {
+        lyricLines = items
+        hasWordSyncedLyrics = items.contains(where: { $0.isWordSynced && !$0.words.isEmpty })
+        fullLyrics = items.map { line in
+            [
+                "time": line.startTime,
+                "endTime": line.endTime,
+                "text": line.text
+            ]
+        }
+        updateActiveLyricIndex(for: engine.exactPlaybackSeconds)
+    }
+
     private func clearLyricsState() {
         currentLyric = ""
         nextLyric = ""
         fullLyrics = []
+        lyricLines = []
+        hasWordSyncedLyrics = false
         activeLyricIndex = nil
         isFetchingLyrics = false
         lyricsFetchFailed = false
@@ -888,7 +1107,7 @@ final class PlaybackStateManager {
     }
 
     private func updateActiveLyricIndex(for time: Double) {
-        if fullLyrics.isEmpty {
+        if lyricLines.isEmpty {
             if activeLyricIndex != nil { activeLyricIndex = nil }
             if currentLyric != "Instrumental" {
                 currentLyric = ""
@@ -896,24 +1115,41 @@ final class PlaybackStateManager {
             }
             return
         }
-        // Plain lyrics have time == -1; keep them static
-        if let firstTime = fullLyrics.first?["time"] as? Double, firstTime < 0 {
+        if lyricLines.first?.isPlain == true {
             return
         }
-        for index in 0..<fullLyrics.count {
-            if isActiveLyric(index: index, currentTime: time) {
-                if activeLyricIndex != index {
-                    activeLyricIndex = index
-                    currentLyric = (fullLyrics[index]["text"] as? String) ?? ""
-                    if index + 1 < fullLyrics.count {
-                        nextLyric = (fullLyrics[index + 1]["text"] as? String) ?? ""
-                    } else {
-                        nextLyric = ""
-                    }
+
+        var matchedIndex: Int? = nil
+        for index in 0..<lyricLines.count {
+            let line = lyricLines[index]
+            let nextStart: Double
+            if index + 1 < lyricLines.count {
+                nextStart = max(lyricLines[index + 1].startTime, line.endTime)
+            } else {
+                nextStart = max(line.endTime, line.startTime + 4.0)
+            }
+            // Prefer the most recently started active line when lines overlap
+            if time >= line.startTime && time < nextStart {
+                if index + 1 < lyricLines.count && time >= lyricLines[index + 1].startTime {
+                    continue
                 }
-                return
+                matchedIndex = index
             }
         }
+
+        if let idx = matchedIndex {
+            if activeLyricIndex != idx {
+                activeLyricIndex = idx
+                currentLyric = lyricLines[idx].text
+                if idx + 1 < lyricLines.count {
+                    nextLyric = lyricLines[idx + 1].text
+                } else {
+                    nextLyric = ""
+                }
+            }
+            return
+        }
+
         if activeLyricIndex != nil {
             activeLyricIndex = nil
             currentLyric = ""

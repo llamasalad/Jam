@@ -21,6 +21,8 @@
 		F84EC3081FED79650016851F /* NativeHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F84EC3071FED79650016851F /* NativeHomeView.swift */; };
 		F94EC3081FED79650016851F /* NativeAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = F94EC3071FED79650016851F /* NativeAudioEngine.swift */; };
 		FA4EC3081FED79650016851F /* NativeAuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA4EC3071FED79650016851F /* NativeAuthView.swift */; };
+		FB4EC3081FED79650016851F /* AudioDSPProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB4EC3071FED79650016851F /* AudioDSPProcessor.swift */; };
+		FC4EC3081FED79650016851F /* WordSyncedLyrics.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC4EC3071FED79650016851F /* WordSyncedLyrics.swift */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
@@ -40,6 +42,8 @@
 		F84EC3071FED79650016851F /* NativeHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeHomeView.swift; sourceTree = "<group>"; };
 		F94EC3071FED79650016851F /* NativeAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAudioEngine.swift; sourceTree = "<group>"; };
 		FA4EC3071FED79650016851F /* NativeAuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeAuthView.swift; sourceTree = "<group>"; };
+		FB4EC3071FED79650016851F /* AudioDSPProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioDSPProcessor.swift; sourceTree = "<group>"; };
+		FC4EC3071FED79650016851F /* WordSyncedLyrics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordSyncedLyrics.swift; sourceTree = "<group>"; };
 		504EC30E1FED79650016851F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		504EC3131FED79650016851F /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -88,6 +92,8 @@
 				F84EC3071FED79650016851F /* NativeHomeView.swift */,
 				F94EC3071FED79650016851F /* NativeAudioEngine.swift */,
 				FA4EC3071FED79650016851F /* NativeAuthView.swift */,
+				FB4EC3071FED79650016851F /* AudioDSPProcessor.swift */,
+				FC4EC3071FED79650016851F /* WordSyncedLyrics.swift */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3131FED79650016851F /* Info.plist */,
 			);
@@ -178,6 +184,8 @@
 				F84EC3081FED79650016851F /* NativeHomeView.swift in Sources */,
 				F94EC3081FED79650016851F /* NativeAudioEngine.swift in Sources */,
 				FA4EC3081FED79650016851F /* NativeAuthView.swift in Sources */,
+				FB4EC3081FED79650016851F /* AudioDSPProcessor.swift in Sources */,
+				FC4EC3081FED79650016851F /* WordSyncedLyrics.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

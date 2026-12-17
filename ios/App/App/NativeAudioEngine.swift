@@ -14,6 +14,7 @@ struct NativeTrackPlaybackMeta {
     let suffix: String
     let starred: Bool
     let isPreview: Bool
+    let replayGain: TrackReplayGain
 }
 
 @MainActor
@@ -37,6 +38,7 @@ final class NativeAudioEngine: NSObject {
     private var currentMeta: NativeTrackPlaybackMeta?
     private var currentDuration: Double = 0.0
     private var pendingSeekPosition: Double? = nil
+    private var recentSeekTarget: (time: Double, timestamp: CFTimeInterval)? = nil
 
     // Callbacks wired by PlaybackStateManager
     var onReady: ((Double) -> Void)?
@@ -63,6 +65,23 @@ final class NativeAudioEngine: NSObject {
     var currentElapsedSeconds: Double {
         let ct = player?.currentTime().seconds ?? 0
         return ct.isNaN ? 0 : ct
+    }
+
+    /// Direct, zero-lag playback clock read from AVQueuePlayer for 60-120 fps word-synced lyrics.
+    var exactPlaybackSeconds: Double {
+        if let recent = recentSeekTarget {
+            let age = CACurrentMediaTime() - recent.timestamp
+            if age < 0.18 {
+                let raw = player?.currentTime().seconds ?? recent.time
+                if raw.isNaN || abs(raw - recent.time) > 0.35 {
+                    return recent.time + (isCurrentlyPlaying ? age : 0)
+                }
+            }
+            recentSeekTarget = nil
+        }
+        guard let player else { return 0 }
+        let ct = player.currentTime().seconds
+        return (ct.isNaN || ct < 0) ? 0 : ct
     }
 
     // MARK: - Audio Session & Remote Commands
@@ -208,6 +227,7 @@ final class NativeAudioEngine: NSObject {
         let queuePlayer = AVQueuePlayer(playerItem: playerItem)
         queuePlayer.automaticallyWaitsToMinimizeStalling = true
         self.player = queuePlayer
+        attachAudioMixIfNeeded(to: playerItem, meta: meta)
 
         if autoPlay && seekTo == nil {
             try? AVAudioSession.sharedInstance().setActive(true)
@@ -344,10 +364,12 @@ final class NativeAudioEngine: NSObject {
     func seek(to seconds: Double) {
         guard let player, seconds.isFinite else { return }
         let clamped = max(0, seconds)
+        recentSeekTarget = (clamped, CACurrentMediaTime())
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 1000)
         player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
                 guard let self, finished else { return }
+                self.recentSeekTarget = nil
                 self.updateNowPlayingInfo(elapsed: clamped)
                 self.onTimeUpdate?(clamped, true)
             }
@@ -538,6 +560,55 @@ final class NativeAudioEngine: NSObject {
         }
 
         queuePlayer.insert(playerItem, after: nil)
+        attachAudioMixIfNeeded(to: playerItem, meta: metadata)
+    }
+
+    // MARK: - Real-Time Audio DSP Tap Attachment
+
+    func refreshAudioMixes() {
+        guard let items = player?.items() else { return }
+        let active = AudioDSPSettingsStore.shared.snapshot().isProcessingActive
+        for item in items {
+            if !active {
+                if item.audioMix != nil {
+                    item.audioMix = nil
+                }
+            } else if item.audioMix == nil, let meta = metadataMap[ObjectIdentifier(item)] {
+                attachAudioMixIfNeeded(to: item, meta: meta)
+            }
+        }
+    }
+
+    private func attachAudioMixIfNeeded(to item: AVPlayerItem, meta: NativeTrackPlaybackMeta) {
+        guard AudioDSPSettingsStore.shared.snapshot().isProcessingActive else {
+            if item.audioMix != nil {
+                item.audioMix = nil
+            }
+            return
+        }
+        guard item.audioMix == nil else { return }
+        let asset = item.asset
+        let rg = meta.replayGain
+
+        Task { [weak self, weak item] in
+            guard let tracks = try? await asset.loadTracks(withMediaType: .audio),
+                  let audioTrack = tracks.first else {
+                return
+            }
+            await MainActor.run { [weak self, weak item] in
+                guard let self,
+                      let item,
+                      AudioDSPSettingsStore.shared.snapshot().isProcessingActive,
+                      let playerItems = self.player?.items(),
+                      playerItems.contains(where: { $0 === item }),
+                      item.audioMix == nil else {
+                    return
+                }
+                if let mix = AudioDSPFactory.makeAudioMix(for: audioTrack, replayGain: rg) {
+                    item.audioMix = mix
+                }
+            }
+        }
     }
 
     // MARK: - Item Creation, Now Playing & Cleanup

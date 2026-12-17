@@ -1,0 +1,271 @@
+import Foundation
+
+// MARK: - Word & Syllable Synced Lyric Models
+
+struct LyricSyllable: Identifiable, Hashable, Sendable {
+    let id: Int
+    let text: String
+    let startTime: Double // seconds
+    let endTime: Double   // seconds
+    let isPart: Bool
+    let isBackground: Bool
+}
+
+struct LyricWordGroup: Identifiable, Hashable, Sendable {
+    let id: Int
+    let syllables: [LyricSyllable]
+
+    var startTime: Double { syllables.first?.startTime ?? 0 }
+    var endTime: Double { syllables.last?.endTime ?? startTime }
+    var combinedText: String { syllables.map(\.text).joined() }
+}
+
+struct LyricLineItem: Identifiable, Hashable, Sendable {
+    let id: Int
+    let startTime: Double
+    let endTime: Double
+    let text: String
+    let words: [LyricWordGroup]
+    let backgroundWords: [LyricWordGroup]
+    let isWordSynced: Bool
+    let isOppositeTurn: Bool
+    let isPlain: Bool
+
+    var isBreak: Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed == "•" || trimmed == "·" || trimmed == "\u{00b7}"
+    }
+}
+
+// MARK: - LyricsPlus (KPoe) Fetcher & Parser
+
+enum WordSyncedLyricsClient {
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.default
+        config.timeoutIntervalForRequest = 8
+        config.timeoutIntervalForResource = 12
+        return URLSession(configuration: config)
+    }()
+
+    static func fetchWordSyncedLines(
+        title: String,
+        artist: String,
+        album: String,
+        duration: Double
+    ) async -> [LyricLineItem]? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty, !cleanArtist.isEmpty else { return nil }
+
+        var comps = URLComponents(string: "https://lyricsplus.binimum.org/v2/lyrics/get")
+        var items = [
+            URLQueryItem(name: "title", value: cleanTitle),
+            URLQueryItem(name: "artist", value: cleanArtist),
+            URLQueryItem(name: "source", value: "apple,lyricsplus,musixmatch,spotify,qq,deezer,musixmatch-word"),
+        ]
+        let cleanAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanAlbum.isEmpty {
+            items.append(URLQueryItem(name: "album", value: cleanAlbum))
+        }
+        if duration > 0 && duration.isFinite {
+            items.append(URLQueryItem(name: "duration", value: String(Int(duration.rounded()))))
+        }
+        comps?.queryItems = items
+
+        guard let url = comps?.url else { return nil }
+
+        var req = URLRequest(url: url)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Jam/1.0", forHTTPHeaderField: "User-Agent")
+
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse,
+              (200..<300).contains(http.statusCode),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+
+        let parsed = parseKPoeResponse(json)
+        guard let parsed, parsed.contains(where: { $0.isWordSynced && !$0.words.isEmpty }) else {
+            return nil
+        }
+        return parsed
+    }
+
+    private static func parseKPoeResponse(_ root: [String: Any]) -> [LyricLineItem]? {
+        let rawLines: [[String: Any]]
+        if let arr = root["lyrics"] as? [[String: Any]] {
+            rawLines = arr
+        } else if let dataDict = root["data"] as? [String: Any],
+                  let arr = dataDict["lyrics"] as? [[String: Any]] {
+            rawLines = arr
+        } else if let arr = root["data"] as? [[String: Any]] {
+            rawLines = arr
+        } else {
+            return nil
+        }
+        guard !rawLines.isEmpty else { return nil }
+
+        let responseType = (root["type"] as? String)?.lowercased() ?? ""
+        let isLineOnlyType = (responseType == "line")
+
+        var primarySinger: String? = nil
+        var result: [LyricLineItem] = []
+        result.reserveCapacity(rawLines.count)
+
+        for (lineIdx, entry) in rawLines.enumerated() {
+            let lineStart = toSeconds(entry["time"], fallback: 0)
+            let lineDur = toSeconds(entry["duration"], fallback: 0)
+            let explicitEnd = toSeconds(entry["endTime"], fallback: -1)
+            let lineEnd = explicitEnd > lineStart ? explicitEnd : (lineDur > 0 ? lineStart + lineDur : lineStart + 3.0)
+
+            var isOpposite = false
+            if let elementDict = entry["element"] as? [String: Any],
+               let singer = elementDict["singer"] as? String, !singer.isEmpty {
+                if primarySinger == nil {
+                    primarySinger = singer
+                } else if singer != primarySinger {
+                    isOpposite = true
+                }
+            } else if let elementArr = entry["element"] as? [String] {
+                isOpposite = elementArr.contains("opposite") || elementArr.contains("right")
+            }
+
+            let rawSyllables = (entry["syllabus"] as? [[String: Any]])
+                ?? (entry["words"] as? [[String: Any]])
+                ?? []
+
+            var mainSyllables: [LyricSyllable] = []
+            var bgSyllables: [LyricSyllable] = []
+
+            if !isLineOnlyType && !rawSyllables.isEmpty {
+                for (sIdx, sDict) in rawSyllables.enumerated() {
+                    guard let sText = sDict["text"] as? String, !sText.isEmpty else { continue }
+                    let sStart = toSeconds(sDict["time"], fallback: lineStart)
+                    let sDur = toSeconds(sDict["duration"], fallback: 0)
+                    let sEnd = (sDur <= 0 && rawSyllables.count == 1) ? lineEnd : max(sStart + max(sDur, 0.08), sStart + 0.08)
+                    let isPart = (sDict["part"] as? Bool) ?? false
+                    let isBg = (sDict["isBackground"] as? Bool) ?? false
+
+                    let syl = LyricSyllable(
+                        id: sIdx,
+                        text: sText,
+                        startTime: sStart,
+                        endTime: sEnd,
+                        isPart: isPart,
+                        isBackground: isBg
+                    )
+                    if isBg {
+                        bgSyllables.append(syl)
+                    } else {
+                        mainSyllables.append(syl)
+                    }
+                }
+            }
+
+            let wordGroups = groupIntoWords(mainSyllables)
+            let bgWordGroups = groupIntoWords(bgSyllables)
+
+            let fallbackText = (entry["text"] as? String) ?? ""
+            let displayText: String
+            if !fallbackText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                displayText = fallbackText
+            } else {
+                displayText = wordGroups.map(\.combinedText).joined(separator: " ")
+            }
+
+            let isWordSynced = !isLineOnlyType && (!wordGroups.isEmpty || !bgWordGroups.isEmpty)
+            let effectiveStart = wordGroups.first?.startTime ?? lineStart
+            let effectiveEnd = max(lineEnd, wordGroups.last?.endTime ?? lineEnd)
+
+            result.append(LyricLineItem(
+                id: lineIdx,
+                startTime: effectiveStart,
+                endTime: effectiveEnd,
+                text: displayText,
+                words: wordGroups,
+                backgroundWords: bgWordGroups,
+                isWordSynced: isWordSynced,
+                isOppositeTurn: isOpposite,
+                isPlain: false
+            ))
+        }
+
+        // Fill in next-line boundaries cleanly for lines with missing duration
+        for i in 0..<result.count {
+            if i + 1 < result.count {
+                let nextStart = result[i + 1].startTime
+                if result[i].endTime <= result[i].startTime && nextStart > result[i].startTime {
+                    let old = result[i]
+                    result[i] = LyricLineItem(
+                        id: old.id,
+                        startTime: old.startTime,
+                        endTime: nextStart,
+                        text: old.text,
+                        words: old.words,
+                        backgroundWords: old.backgroundWords,
+                        isWordSynced: old.isWordSynced,
+                        isOppositeTurn: old.isOppositeTurn,
+                        isPlain: old.isPlain
+                    )
+                }
+            }
+        }
+
+        return result
+    }
+
+    /// Groups multi-syllable words (`part == true` or no trailing space) so a single word
+    /// never wraps across two lines while preserving per-syllable sweep timings.
+    private static func groupIntoWords(_ syllables: [LyricSyllable]) -> [LyricWordGroup] {
+        guard !syllables.isEmpty else { return [] }
+        var groups: [LyricWordGroup] = []
+        var current: [LyricSyllable] = []
+
+        for syl in syllables {
+            let trimmed = syl.text.trimmingCharacters(in: .whitespaces)
+            let hasTrailingSpace = syl.text.hasSuffix(" ") || syl.text.hasSuffix("\t")
+            let cleanSyl = LyricSyllable(
+                id: syl.id,
+                text: trimmed,
+                startTime: syl.startTime,
+                endTime: syl.endTime,
+                isPart: syl.isPart,
+                isBackground: syl.isBackground
+            )
+
+            if !cleanSyl.text.isEmpty {
+                current.append(cleanSyl)
+            }
+
+            if !syl.isPart && !current.isEmpty {
+                groups.append(LyricWordGroup(id: groups.count, syllables: current))
+                current = []
+            }
+        }
+
+        if !current.isEmpty {
+            groups.append(LyricWordGroup(id: groups.count, syllables: current))
+        }
+        return groups
+    }
+
+    /// Matches am-lyrics.js `toMilliseconds`: integer values are ms, fractional values are seconds.
+    private static func toSeconds(_ raw: Any?, fallback: Double) -> Double {
+        let num: Double
+        if let d = raw as? Double {
+            num = d
+        } else if let i = raw as? Int {
+            num = Double(i)
+        } else if let s = raw as? String, let parsed = Double(s) {
+            num = parsed
+        } else {
+            return fallback
+        }
+        guard num.isFinite && !num.isNaN else { return fallback }
+        if num.rounded() == num {
+            return max(0, num / 1000.0)
+        }
+        return max(0, num)
+    }
+}

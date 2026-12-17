@@ -10,6 +10,7 @@ struct MainSwiftUIView: View {
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
     @State private var showThemePicker: Bool = false
+    @State private var showAudioSettings: Bool = false
     @State private var nativeNavPath = NavigationPath()
     @FocusState private var isSearchFieldFocused: Bool
     @State private var themeChangePulse: Int = 0
@@ -139,6 +140,14 @@ struct MainSwiftUIView: View {
 
                         Divider()
 
+                        Button {
+                            showAudioSettings = true
+                        } label: {
+                            Label("Audio & Equalizer", systemImage: "slider.vertical.3")
+                        }
+
+                        Divider()
+
                         Button(role: .destructive) {
                             nativeNavPath = NavigationPath()
                             store.signOut()
@@ -261,6 +270,11 @@ struct MainSwiftUIView: View {
             ThemePickerSheetView()
                 .tint(state.themeAccentColor)
                 .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAudioSettings) {
+            AudioSettingsSheetView()
+                .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
     }
@@ -848,7 +862,7 @@ struct FullLyricsView: View {
             .blur(radius: 40)
             .ignoresSafeArea()
 
-            VStack {
+            VStack(spacing: 0) {
                 HStack {
                     Button(action: { state.togglePlayPause() }) {
                         Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
@@ -870,57 +884,58 @@ struct FullLyricsView: View {
 
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
-                        LazyVStack(alignment: .leading, spacing: 30) {
-                            if state.fullLyrics.isEmpty {
+                        LazyVStack(alignment: .leading, spacing: 28) {
+                            if state.lyricLines.isEmpty {
                                 Text(state.isPreview ? "Lyrics disabled for preview songs" : (state.isFetchingLyrics ? "Loading lyrics..." : "No lyrics available"))
                                     .font(.title)
                                     .fontWeight(.medium)
                                     .foregroundStyle(.white.opacity(0.6))
                             } else {
-                                ForEach(Array(state.fullLyrics.enumerated()), id: \.offset) { index, lyricDict in
-                                    if let time = lyricDict["time"] as? Double,
-                                       let text = lyricDict["text"] as? String {
+                                ForEach(state.lyricLines) { line in
+                                    let index = line.id
+                                    let isActive = state.activeLyricIndex == index
+                                    let isNextUp = state.activeLyricIndex != nil && index == (state.activeLyricIndex! + 1)
+                                    let isFirstPending = state.activeLyricIndex == nil && index == 0
 
-                                        let isActive = state.activeLyricIndex == index
-
-                                        Text(text.isEmpty ? "•" : text)
-                                            .font(.system(size: 30, weight: .bold))
-                                            .foregroundStyle(isActive ? .white : .white.opacity(0.2))
-                                            .multilineTextAlignment(.leading)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .id(index)
-                                            .animation(.easeOut(duration: 0.2), value: isActive)
-                                            .onTapGesture {
-                                                if time >= 0 {
-                                                    state.performSeek(to: time)
+                                    FullLyricLineRow(
+                                        line: line,
+                                        isActive: isActive,
+                                        shouldRunLiveClock: line.isWordSynced && (isActive || isNextUp || isFirstPending),
+                                        isPlaying: state.isPlaying
+                                    )
+                                    .id(index)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture {
+                                        if !line.isPlain && line.startTime >= 0 {
+                                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                            state.performSeek(to: line.startTime)
+                                        }
+                                    }
+                                    .onAppear {
+                                        visibleTracker.lines.insert(index)
+                                    }
+                                    .onDisappear {
+                                        visibleTracker.lines.remove(index)
+                                    }
+                                    .onChange(of: isActive) { _, new in
+                                        if new {
+                                            let isPreviousVisible = index > 0 && visibleTracker.lines.contains(index - 1)
+                                            let isCurrentVisible = visibleTracker.lines.contains(index)
+                                            if index == 0 || isPreviousVisible || isCurrentVisible {
+                                                withAnimation(.easeInOut(duration: 0.35)) {
+                                                    proxy.scrollTo(index, anchor: .center)
                                                 }
                                             }
-                                            .onAppear {
-                                                visibleTracker.lines.insert(index)
-                                            }
-                                            .onDisappear {
-                                                visibleTracker.lines.remove(index)
-                                            }
-                                            .onChange(of: isActive) { _, new in
-                                                if new {
-                                                    let isPreviousVisible = index > 0 && visibleTracker.lines.contains(index - 1)
-                                                    let isCurrentVisible = visibleTracker.lines.contains(index)
-                                                    if index == 0 || isPreviousVisible || isCurrentVisible {
-                                                        withAnimation(.easeInOut(duration: 0.3)) {
-                                                            proxy.scrollTo(index, anchor: .center)
-                                                        }
-                                                    }
-                                                }
-                                            }
+                                        }
                                     }
                                 }
                             }
                         }
-                        .padding(.horizontal, 32)
-                        .padding(.bottom, 120)
+                        .padding(.horizontal, 28)
+                        .padding(.bottom, 140)
                         .padding(.top, 40)
                     }
-                    .onChange(of: state.fullLyrics.count) { _, newCount in
+                    .onChange(of: state.lyricLines.count) { _, newCount in
                         if newCount > 0 {
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                                 if let activeIndex = state.activeLyricIndex {
@@ -940,7 +955,303 @@ struct FullLyricsView: View {
                     }
                 }
             }
+
+            if !state.isPreview {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                state.toggleWordSyncedLyrics()
+                            }
+                        } label: {
+                            Image(systemName: "music.mic")
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(state.wordSyncedLyricsEnabled ? state.themeAccentColor : .white.opacity(0.45))
+                                .frame(width: 48, height: 48)
+                                .glassEffect(
+                                    state.wordSyncedLyricsEnabled ? .regular.tint(state.themeAccentColor.opacity(0.22)) : .regular,
+                                    in: Circle()
+                                )
+                        }
+                        .buttonStyle(TransportButtonStyle())
+                        .accessibilityLabel(state.wordSyncedLyricsEnabled ? "Switch to LRCLIB lyrics" : "Enable word-by-word lyrics")
+                        .padding(.trailing, 20)
+                        .padding(.bottom, 24)
+                    }
+                }
+            }
         }
+    }
+}
+
+private struct FullLyricLineRow: View {
+    let line: LyricLineItem
+    let isActive: Bool
+    let shouldRunLiveClock: Bool
+    let isPlaying: Bool
+
+    private var frameAlignment: Alignment {
+        line.isOppositeTurn ? .trailing : .leading
+    }
+
+    private var textAlignment: TextAlignment {
+        line.isOppositeTurn ? .trailing : .leading
+    }
+
+    private var flowAlignment: HorizontalAlignment {
+        line.isOppositeTurn ? .trailing : .leading
+    }
+
+    var body: some View {
+        if shouldRunLiveClock {
+            TimelineView(.animation(paused: !isPlaying)) { _ in
+                let now = NativeAudioEngine.shared.exactPlaybackSeconds
+                let liveActive = isActive || (now >= line.startTime && now < line.endTime)
+                VStack(alignment: flowAlignment, spacing: 8) {
+                    if !line.words.isEmpty {
+                        WordSyncedLineContent(
+                            words: line.words,
+                            now: now,
+                            fontSize: 30,
+                            fontWeight: .bold,
+                            wordSpacing: 8,
+                            lineSpacing: 6,
+                            alignment: flowAlignment
+                        )
+                    } else {
+                        Text(line.text.isEmpty ? "•" : line.text)
+                            .font(.system(size: 30, weight: .bold))
+                            .foregroundStyle(liveActive ? .white : .white.opacity(0.24))
+                            .multilineTextAlignment(textAlignment)
+                    }
+
+                    if !line.backgroundWords.isEmpty {
+                        WordSyncedLineContent(
+                            words: line.backgroundWords,
+                            now: now,
+                            fontSize: 19,
+                            fontWeight: .semibold,
+                            wordSpacing: 5,
+                            lineSpacing: 4,
+                            alignment: flowAlignment
+                        )
+                        .opacity(0.85)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+                .scaleEffect(liveActive ? 1.0 : 0.97, anchor: line.isOppositeTurn ? .trailing : .leading)
+                .animation(.easeOut(duration: 0.25), value: liveActive)
+            }
+        } else {
+            VStack(alignment: flowAlignment, spacing: 8) {
+                if line.isWordSynced && !line.words.isEmpty {
+                    LyricWordFlowLayout(
+                        horizontalSpacing: 8,
+                        verticalSpacing: 6,
+                        alignment: flowAlignment
+                    ) {
+                        ForEach(line.words) { word in
+                            Text(word.combinedText)
+                                .font(.system(size: 30, weight: .bold))
+                                .foregroundStyle(.white.opacity(0.24))
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                } else {
+                    Text(line.text.isEmpty ? "•" : line.text)
+                        .font(.system(size: 30, weight: .bold))
+                        .foregroundStyle(line.isPlain ? .white.opacity(0.85) : (isActive ? .white : .white.opacity(0.24)))
+                        .multilineTextAlignment(textAlignment)
+                }
+
+                if !line.backgroundWords.isEmpty {
+                    LyricWordFlowLayout(
+                        horizontalSpacing: 5,
+                        verticalSpacing: 4,
+                        alignment: flowAlignment
+                    ) {
+                        ForEach(line.backgroundWords) { word in
+                            Text(word.combinedText)
+                                .font(.system(size: 19, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.18))
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: frameAlignment)
+            .scaleEffect((isActive || line.isPlain) ? 1.0 : 0.97, anchor: line.isOppositeTurn ? .trailing : .leading)
+            .animation(.easeOut(duration: 0.22), value: isActive)
+        }
+    }
+}
+
+private struct WordSyncedLineContent: View {
+    let words: [LyricWordGroup]
+    let now: Double
+    let fontSize: CGFloat
+    let fontWeight: Font.Weight
+    let wordSpacing: CGFloat
+    let lineSpacing: CGFloat
+    let alignment: HorizontalAlignment
+
+    var body: some View {
+        LyricWordFlowLayout(
+            horizontalSpacing: wordSpacing,
+            verticalSpacing: lineSpacing,
+            alignment: alignment
+        ) {
+            ForEach(words) { word in
+                let wordDur = max(word.endTime - word.startTime, 0.08)
+                let wordProg = min(max((now - word.startTime) / wordDur, 0.0), 1.0)
+                let lift: CGFloat = (wordProg > 0.0 && wordProg < 1.0)
+                    ? -2.0 * CGFloat(sin(wordProg * Double.pi))
+                    : 0.0
+
+                HStack(spacing: 0) {
+                    ForEach(word.syllables) { syl in
+                        SyllableSweepText(
+                            text: syl.text,
+                            progress: syllableProgress(syl),
+                            fontSize: fontSize,
+                            fontWeight: fontWeight
+                        )
+                    }
+                }
+                .offset(y: lift)
+            }
+        }
+    }
+
+    private func syllableProgress(_ syl: LyricSyllable) -> Double {
+        let dur = max(syl.endTime - syl.startTime, 0.08)
+        return min(max((now - syl.startTime) / dur, 0.0), 1.0)
+    }
+}
+
+private struct SyllableSweepText: View {
+    let text: String
+    let progress: Double
+    let fontSize: CGFloat
+    let fontWeight: Font.Weight
+
+    var body: some View {
+        let base = Text(text)
+            .font(.system(size: fontSize, weight: fontWeight))
+            .fixedSize(horizontal: true, vertical: false)
+
+        if progress <= 0.001 {
+            base.foregroundStyle(.white.opacity(0.28))
+        } else if progress >= 0.999 {
+            base.foregroundStyle(.white)
+        } else {
+            let trail = max(0.0, progress - 0.10)
+            let lead = min(1.0, progress + 0.14)
+            base
+                .opacity(0)
+                .overlay(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .white, location: 0.0),
+                            .init(color: .white, location: trail),
+                            .init(color: .white.opacity(0.28), location: lead),
+                            .init(color: .white.opacity(0.28), location: 1.0),
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                )
+                .mask(base)
+        }
+    }
+}
+
+private struct LyricWordFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 8
+    var verticalSpacing: CGFloat = 6
+    var alignment: HorizontalAlignment = .leading
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let rows = computeRows(maxWidth: maxWidth, subviews: subviews)
+        var totalHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+
+        for (i, row) in rows.enumerated() {
+            totalHeight += row.height
+            if i + 1 < rows.count {
+                totalHeight += verticalSpacing
+            }
+            maxRowWidth = max(maxRowWidth, row.width)
+        }
+
+        let finalWidth = maxWidth.isFinite ? maxWidth : maxRowWidth
+        return CGSize(width: finalWidth, height: totalHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let rows = computeRows(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+
+        for row in rows {
+            let startX: CGFloat
+            switch alignment {
+            case .trailing:
+                startX = bounds.maxX - row.width
+            case .center:
+                startX = bounds.minX + (bounds.width - row.width) / 2
+            default:
+                startX = bounds.minX
+            }
+
+            var x = startX
+            for item in row.items {
+                let itemY = y + (row.height - item.size.height)
+                subviews[item.index].place(
+                    at: CGPoint(x: x, y: itemY),
+                    proposal: ProposedViewSize(item.size)
+                )
+                x += item.size.width + horizontalSpacing
+            }
+            y += row.height + verticalSpacing
+        }
+    }
+
+    private struct RowItem {
+        let index: Int
+        let size: CGSize
+    }
+
+    private struct Row {
+        var items: [RowItem] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+
+        for (idx, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            let proposedWidth = current.items.isEmpty ? size.width : current.width + horizontalSpacing + size.width
+            if !current.items.isEmpty && proposedWidth > maxWidth {
+                rows.append(current)
+                current = Row()
+            }
+            let addedWidth = current.items.isEmpty ? size.width : horizontalSpacing + size.width
+            current.items.append(RowItem(index: idx, size: size))
+            current.width += addedWidth
+            current.height = max(current.height, size.height)
+        }
+
+        if !current.items.isEmpty {
+            rows.append(current)
+        }
+        return rows
     }
 }
 
@@ -1412,5 +1723,229 @@ struct ThemePickerSheetView: View {
                     lineWidth: isSelected ? 2 : 1
                 )
         )
+    }
+}
+
+// MARK: - Audio & Equalizer Settings Sheet
+
+struct AudioSettingsSheetView: View {
+    private var state: PlaybackStateManager { .shared }
+    @Environment(\.dismiss) private var dismiss
+
+    private var isFlat: Bool {
+        state.eqBands.allSatisfy { abs($0) < 0.05 }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                normalizationSection
+                equalizerSection
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("Audio & Equalizer")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                    .fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    // MARK: - Volume Normalization
+
+    @ViewBuilder
+    private var normalizationSection: some View {
+        Section {
+            Toggle("Volume Normalization", isOn: Binding(
+                get: { state.volumeNormalizationEnabled },
+                set: { state.volumeNormalizationEnabled = $0 }
+            ))
+            .tint(state.themeAccentColor)
+        } footer: {
+            Text("Balances loudness automatically across all songs.")
+        }
+    }
+
+    // MARK: - Multiband Equalizer
+
+    @ViewBuilder
+    private var equalizerSection: some View {
+        Section {
+            Toggle("Equalizer", isOn: Binding(
+                get: { state.eqEnabled },
+                set: { state.eqEnabled = $0 }
+            ))
+            .tint(state.themeAccentColor)
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(JamEQPreset.presets) { preset in
+                        let selected = state.eqPresetId == preset.id
+                        Button {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                if !state.eqEnabled {
+                                    state.eqEnabled = true
+                                }
+                                state.selectEQPreset(preset)
+                            }
+                        } label: {
+                            Text(preset.name)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(selected ? Color(red: 13/255, green: 13/255, blue: 15/255) : Color.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    selected ? state.themeAccentColor : Color(.tertiarySystemFill),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if state.eqPresetId == "custom" {
+                        Text("Custom")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color(red: 13/255, green: 13/255, blue: 15/255))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(state.themeAccentColor, in: Capsule())
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            .listRowInsets(EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16))
+
+            VStack(spacing: 12) {
+                HStack(spacing: 8) {
+                    ForEach(0..<JamEQPreset.bandCount, id: \.self) { idx in
+                        VerticalEQSlider(
+                            label: JamEQPreset.labels[idx],
+                            value: idx < state.eqBands.count ? state.eqBands[idx] : 0.0,
+                            accentColor: state.themeAccentColor,
+                            isEnabled: state.eqEnabled,
+                            onChange: { newVal in
+                                state.setEQBand(at: idx, gainDb: newVal)
+                            }
+                        )
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+
+                if !isFlat {
+                    HStack {
+                        Spacer()
+                        Button("Reset") {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.easeOut(duration: 0.18)) {
+                                state.resetEQ()
+                            }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(state.themeAccentColor)
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("Multiband Equalizer")
+        }
+    }
+}
+
+private struct VerticalEQSlider: View {
+    let label: String
+    let value: Double // -12 ... +12
+    let accentColor: Color
+    let isEnabled: Bool
+    let onChange: (Double) -> Void
+
+    private let trackHeight: CGFloat = 156
+
+    private var normalized: CGFloat {
+        CGFloat((min(max(value, -12.0), 12.0) + 12.0) / 24.0)
+    }
+
+    private var formattedValue: String {
+        let rounded = (value * 2.0).rounded() / 2.0
+        if abs(rounded) < 0.1 { return "0" }
+        if rounded.truncatingRemainder(dividingBy: 1) == 0 {
+            return String(format: "%+.0f", rounded)
+        }
+        return String(format: "%+.1f", rounded)
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(formattedValue)
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                .foregroundStyle(isEnabled && abs(value) >= 0.1 ? accentColor : .secondary)
+                .frame(height: 14)
+
+            GeometryReader { geo in
+                let h = geo.size.height
+                let thumbY = h * (1.0 - normalized)
+                let midY = h * 0.5
+                let fillTop = min(thumbY, midY)
+                let fillHeight = max(abs(thumbY - midY), 2)
+
+                ZStack {
+                    Capsule()
+                        .fill(Color(.tertiarySystemFill))
+                        .frame(width: 5, height: h)
+
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.22))
+                        .frame(width: 14, height: 1)
+                        .position(x: geo.size.width / 2, y: midY)
+
+                    Capsule()
+                        .fill(isEnabled ? accentColor : Color.secondary.opacity(0.45))
+                        .frame(width: 5, height: fillHeight)
+                        .position(x: geo.size.width / 2, y: fillTop + fillHeight / 2)
+
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 18, height: 18)
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(isEnabled ? accentColor : Color.secondary.opacity(0.5), lineWidth: 2)
+                        )
+                        .position(x: geo.size.width / 2, y: thumbY)
+                }
+                .contentShape(Rectangle())
+                .gesture(
+                    DragGesture(minimumDistance: 0)
+                        .onChanged { drag in
+                            guard isEnabled else { return }
+                            let clampedY = min(max(drag.location.y, 0), h)
+                            let ratio = 1.0 - (clampedY / h)
+                            let db = Double(ratio) * 24.0 - 12.0
+                            onChange(db)
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    guard isEnabled else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    onChange(0.0)
+                }
+            }
+            .frame(height: trackHeight)
+
+            Text(label)
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .opacity(isEnabled ? 1.0 : 0.5)
     }
 }

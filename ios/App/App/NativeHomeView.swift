@@ -547,7 +547,7 @@ struct NativeHomeView: View {
             }
         case .trackCountDesc:
             return base.sorted {
-                if $0.trackCount != $1.trackCount { return $0.trackCount > $1.trackCount }
+                if $0.songCount != $1.songCount { return $0.songCount > $1.songCount }
                 return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
             }
         }
