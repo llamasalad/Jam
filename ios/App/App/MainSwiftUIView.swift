@@ -15,7 +15,6 @@ struct MainSwiftUIView: View {
     @FocusState private var isSearchFieldFocused: Bool
     @State private var themeChangePulse: Int = 0
     @State private var qualityChangePulse: Int = 0
-    @Namespace private var playerNamespace
 
     private var showNativeHome: Bool {
         selectedTab == "library" && !isSearchActive
@@ -240,7 +239,6 @@ struct MainSwiftUIView: View {
         .overlay(alignment: .bottom) {
             if state.hasSong {
                 MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                    .matchedTransitionSource(id: "expandedPlayer", in: playerNamespace)
                     .padding(.horizontal, 12)
                     .padding(.bottom, nativeNavPath.isEmpty ? 64 : 8)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
@@ -264,7 +262,6 @@ struct MainSwiftUIView: View {
         .sheet(isPresented: $showExpandedPlayer) {
             ExpandedPlayerView()
                 .presentationDragIndicator(.visible)
-                .navigationTransition(.zoom(sourceID: "expandedPlayer", in: playerNamespace))
         }
         .sheet(isPresented: $showThemePicker) {
             ThemePickerSheetView()
@@ -959,7 +956,7 @@ struct FullLyricsView: View {
             }
         }
         .overlay(alignment: .bottomTrailing) {
-            if !state.isPreview {
+            if !state.isPreview && (state.hasWordSyncedLyrics || !state.wordSyncedLyricsEnabled) {
                 Button {
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     withAnimation(.easeInOut(duration: 0.2)) {

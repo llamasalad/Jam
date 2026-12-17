@@ -86,10 +86,43 @@ enum WordSyncedLyricsClient {
         }
 
         let parsed = parseKPoeResponse(json)
-        guard let parsed, parsed.contains(where: { $0.isWordSynced && !$0.words.isEmpty }) else {
+        guard let parsed, isTrulyWordSynced(parsed) else {
             return nil
         }
         return parsed
+    }
+
+    /// Verifies the response actually has genuine per-word/syllable timestamps rather than
+    /// single-blob lines or words all stamped with the same line start time.
+    private static func isTrulyWordSynced(_ lines: [LyricLineItem]) -> Bool {
+        var multiWordLineCount = 0
+        var genuineWordSyncedLines = 0
+
+        for line in lines {
+            let spaceWordCount = line.text.split(whereSeparator: { $0.isWhitespace }).count
+            if spaceWordCount >= 2 {
+                multiWordLineCount += 1
+            }
+
+            let allSyllables = line.words.flatMap(\.syllables)
+            guard line.isWordSynced, allSyllables.count >= 2 else { continue }
+
+            // Require at least 2 distinct start times (>15ms apart) within the line
+            var distinctBuckets = Set<Int>()
+            for syl in allSyllables {
+                distinctBuckets.insert(Int((syl.startTime * 66.0).rounded()))
+            }
+            if distinctBuckets.count >= 2 {
+                genuineWordSyncedLines += 1
+            }
+        }
+
+        guard genuineWordSyncedLines > 0 else { return false }
+        if multiWordLineCount >= 4 {
+            let ratio = Double(genuineWordSyncedLines) / Double(multiWordLineCount)
+            return genuineWordSyncedLines >= 3 && ratio >= 0.35
+        }
+        return genuineWordSyncedLines >= 1
     }
 
     private static func parseKPoeResponse(_ root: [String: Any]) -> [LyricLineItem]? {
@@ -107,7 +140,14 @@ enum WordSyncedLyricsClient {
         guard !rawLines.isEmpty else { return nil }
 
         let responseType = (root["type"] as? String)?.lowercased() ?? ""
-        let isLineOnlyType = (responseType == "line")
+        let isLineOnlyType = responseType == "line"
+            || responseType == "static"
+            || responseType == "unsynced"
+            || responseType == "plain"
+            || responseType == "none"
+        if isLineOnlyType {
+            return nil
+        }
 
         var primarySinger: String? = nil
         var result: [LyricLineItem] = []
@@ -174,7 +214,13 @@ enum WordSyncedLyricsClient {
                 displayText = wordGroups.map(\.combinedText).joined(separator: " ")
             }
 
-            let isWordSynced = !isLineOnlyType && (!wordGroups.isEmpty || !bgWordGroups.isEmpty)
+            let allMainSyllables = wordGroups.flatMap(\.syllables)
+            var distinctLineTimes = Set<Int>()
+            for syl in allMainSyllables {
+                distinctLineTimes.insert(Int((syl.startTime * 66.0).rounded()))
+            }
+            let hasDistinctWordTiming = allMainSyllables.count >= 2 && distinctLineTimes.count >= 2
+            let isWordSynced = !isLineOnlyType && (hasDistinctWordTiming || !bgWordGroups.isEmpty)
             let effectiveStart = wordGroups.first?.startTime ?? lineStart
             let effectiveEnd = max(lineEnd, wordGroups.last?.endTime ?? lineEnd)
 
