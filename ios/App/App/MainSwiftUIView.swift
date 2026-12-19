@@ -104,7 +104,7 @@ struct MainSwiftUIView: View {
                 .tint(.primary)
             }
 
-            Tab("Playlists", systemImage: "list.triangle", value: JamMainTab.playlists) {
+            Tab("Playlists", systemImage: "music.note.list", value: JamMainTab.playlists) {
                 NavigationStack(path: $playlistsNavPath) {
                     NativePlaylistsView(
                         onSelectPlaylist: { playlist in
@@ -399,6 +399,7 @@ struct ExpandedPlayerView: View {
     private var state: PlaybackStateManager { .shared }
     @Environment(\.dismiss) private var dismiss
     @State private var showQueue: Bool = false
+    @State private var showFullLyrics: Bool = false
 
     var body: some View {
         ZStack {
@@ -446,18 +447,24 @@ struct ExpandedPlayerView: View {
                     }
                     .buttonStyle(.plain)
 
-                    Button(action: {
-                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                        withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
-                            state.toggleLyricSnippet()
+                    Image(systemName: state.lyricSnippetDisabled ? "quote.bubble" : "quote.bubble.fill")
+                        .imageScale(.large)
+                        .foregroundStyle(state.lyricSnippetDisabled ? .secondary : .primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                                state.toggleLyricSnippet()
+                            }
                         }
-                    }) {
-                        Image(systemName: state.lyricSnippetDisabled ? "quote.bubble" : "quote.bubble.fill")
-                            .imageScale(.large)
-                            .foregroundStyle(state.lyricSnippetDisabled ? .secondary : .primary)
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
+                        .onLongPressGesture(minimumDuration: 0.4) {
+                            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                            showFullLyrics = true
+                        }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityLabel(state.lyricSnippetDisabled ? "Show lyric snippet" : "Hide lyric snippet")
+                        .accessibilityHint("Hold to open full lyrics")
 
                     if !state.canvasUrl.isEmpty {
                         Button(action: { state.toggleCanvas() }) {
@@ -486,6 +493,10 @@ struct ExpandedPlayerView: View {
                 }
             }
             .padding(.top, 50)
+        }
+        .sheet(isPresented: $showFullLyrics) {
+            FullLyricsView()
+                .presentationDragIndicator(.visible)
         }
     }
 }
@@ -652,6 +663,7 @@ private struct LyricSnippetView: View {
         .padding(.horizontal, 24)
         .sheet(isPresented: $showFullLyrics) {
             FullLyricsView()
+                .presentationDragIndicator(.visible)
         }
         .task {
             displayedCurrentLyric = state.currentLyric
@@ -871,7 +883,6 @@ class VisibleLinesTracker {
 
 struct FullLyricsView: View {
     private var state: PlaybackStateManager { .shared }
-    @Environment(\.dismiss) private var dismiss
     @State private var visibleTracker = VisibleLinesTracker()
     @State private var recentActiveIndex: Int = 0
 
@@ -923,12 +934,6 @@ struct FullLyricsView: View {
                     }
 
                     Spacer()
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 20))
-                            .frame(width: 44, height: 44)
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding()
 
@@ -1392,15 +1397,6 @@ struct QueueView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("Clear queue")
                     }
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 32, height: 32)
-                            .background(Color.primary.opacity(0.08))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 18)
