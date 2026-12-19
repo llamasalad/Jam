@@ -376,7 +376,7 @@ struct JamAlbumSummary: Identifiable, Hashable {
 }
 
 enum JamLibraryBrowseMode: String, CaseIterable, Identifiable {
-    case home = "Home"
+    case songs = "Songs"
     case artists = "Artists"
     case albums = "Albums"
 
@@ -384,7 +384,7 @@ enum JamLibraryBrowseMode: String, CaseIterable, Identifiable {
 
     var sfSymbol: String {
         switch self {
-        case .home: return "house"
+        case .songs: return "music.note"
         case .artists: return "person.2"
         case .albums: return "square.stack"
         }

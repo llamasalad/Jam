@@ -85,7 +85,7 @@ struct NativePlaylistsView: View {
                 }
             }
 
-            Section("Library") {
+            Section {
                 ForEach(store.smartPlaylists) { playlist in
                     PlaylistRowView(playlist: playlist)
                         .contentShape(Rectangle())

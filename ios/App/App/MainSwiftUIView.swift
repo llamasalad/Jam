@@ -3,6 +3,7 @@ import UIKit
 
 enum JamMainTab: Hashable {
     case home
+    case library
     case playlists
     case search
 }
@@ -11,12 +12,12 @@ struct MainSwiftUIView: View {
     private var state: PlaybackStateManager { .shared }
     private var store: LibraryStore { .shared }
     @State private var selectedTab: JamMainTab = .home
-    @State private var browseMode: JamLibraryBrowseMode = .home
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
     @State private var showThemePicker: Bool = false
     @State private var showAudioSettings: Bool = false
     @State private var homeNavPath = NavigationPath()
+    @State private var libraryNavPath = NavigationPath()
     @State private var playlistsNavPath = NavigationPath()
     @State private var searchNavPath = NavigationPath()
     @State private var themeChangePulse: Int = 0
@@ -31,10 +32,10 @@ struct MainSwiftUIView: View {
                     case .home:
                         if !homeNavPath.isEmpty {
                             homeNavPath = NavigationPath()
-                        } else if browseMode != .home {
-                            withAnimation {
-                                browseMode = .home
-                            }
+                        }
+                    case .library:
+                        if !libraryNavPath.isEmpty {
+                            libraryNavPath = NavigationPath()
                         }
                     case .playlists:
                         if !playlistsNavPath.isEmpty {
@@ -68,7 +69,6 @@ struct MainSwiftUIView: View {
             Tab("Home", systemImage: "house", value: JamMainTab.home) {
                 NavigationStack(path: $homeNavPath) {
                     NativeHomeView(
-                        browseMode: browseMode,
                         onNavigate: { route in
                             homeNavPath.append(route)
                         }
@@ -79,9 +79,29 @@ struct MainSwiftUIView: View {
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        sharedTopBarToolbar(showBrowseMenu: true)
+                        sharedTopBarToolbar()
                     }
                 }
+                .tint(.primary)
+            }
+
+            Tab("Library", systemImage: "square.stack", value: JamMainTab.library) {
+                NavigationStack(path: $libraryNavPath) {
+                    NativeLibraryView(
+                        onNavigate: { route in
+                            libraryNavPath.append(route)
+                        }
+                    )
+                    .navigationDestination(for: JamNativeRoute.self) { route in
+                        nativeDestinationView(for: route, path: $libraryNavPath)
+                    }
+                    .navigationTitle("")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        sharedTopBarToolbar()
+                    }
+                }
+                .tint(.primary)
             }
 
             Tab("Playlists", systemImage: "list.triangle", value: JamMainTab.playlists) {
@@ -98,12 +118,13 @@ struct MainSwiftUIView: View {
                     .navigationTitle("")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        sharedTopBarToolbar(showBrowseMenu: false)
+                        sharedTopBarToolbar()
                     }
                 }
+                .tint(.primary)
             }
 
-            Tab(value: JamMainTab.search, role: .search) {
+            Tab("Search", systemImage: "magnifyingglass", value: JamMainTab.search) {
                 NavigationStack(path: $searchNavPath) {
                     NativeSearchView(
                         query: searchQuery,
@@ -116,21 +137,30 @@ struct MainSwiftUIView: View {
                     }
                     .navigationTitle("Search")
                     .navigationBarTitleDisplayMode(.inline)
-                    .searchable(text: $searchQuery, prompt: "Search songs, artists, and albums")
+                    .searchable(
+                        text: $searchQuery,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Search"
+                    )
                     .toolbar {
-                        sharedTopBarToolbar(showBrowseMenu: false)
+                        sharedTopBarToolbar()
                     }
                 }
+                .tint(.primary)
             }
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        .tint(state.themeAccentColor)
+        .tabBarMinimizeBehavior(.never)
         .tabViewBottomAccessory {
             MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
+                .tint(.primary)
         }
         .onChange(of: selectedTab) { _, newTab in
             switch newTab {
             case .home:
                 break
+            case .library:
+                Task { await LibraryStore.shared.loadTracksLibrary() }
             case .playlists:
                 Task { await LibraryStore.shared.loadPlaylists() }
             case .search:
@@ -148,6 +178,8 @@ struct MainSwiftUIView: View {
             switch selectedTab {
             case .home:
                 homeNavPath.append(route)
+            case .library:
+                libraryNavPath.append(route)
             case .playlists:
                 playlistsNavPath.append(route)
             case .search:
@@ -199,22 +231,7 @@ struct MainSwiftUIView: View {
     }
 
     @ToolbarContentBuilder
-    private func sharedTopBarToolbar(showBrowseMenu: Bool) -> some ToolbarContent {
-        if showBrowseMenu {
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu {
-                    Picker("Browse", selection: $browseMode) {
-                        ForEach(JamLibraryBrowseMode.allCases) { mode in
-                            Label(mode.rawValue, systemImage: mode.sfSymbol)
-                                .tag(mode)
-                        }
-                    }
-                } label: {
-                    Image(systemName: "square.on.circle")
-                }
-            }
-        }
-
+    private func sharedTopBarToolbar() -> some ToolbarContent {
         ToolbarItem(placement: .topBarTrailing) {
             Button(action: {
                 themeChangePulse += 1
@@ -254,6 +271,7 @@ struct MainSwiftUIView: View {
 
                 Button(role: .destructive) {
                     homeNavPath = NavigationPath()
+                    libraryNavPath = NavigationPath()
                     playlistsNavPath = NavigationPath()
                     searchNavPath = NavigationPath()
                     selectedTab = .home
