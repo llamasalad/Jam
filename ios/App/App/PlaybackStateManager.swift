@@ -236,6 +236,12 @@ final class PlaybackStateManager {
     @ObservationIgnored private var lastPreloadKey: String? = nil
     @ObservationIgnored private var hasRestoredQueue: Bool = false
     @ObservationIgnored private var preloadRetryTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var lastPersistedPlaybackTime: Double = -1
+    @ObservationIgnored private var lastPersistedTrackId: String = ""
+
+    private static let savedPlaybackTrackIdKey = "jam_native_saved_playback_track_id"
+    private static let savedPlaybackTimeKey = "jam_native_saved_playback_time"
+    private static let savedPlaybackDurationKey = "jam_native_saved_playback_duration"
 
     private var engine: NativeAudioEngine { .shared }
 
@@ -258,6 +264,22 @@ final class PlaybackStateManager {
     private init() {
         syncDSPSettings()
         wireAudioEngineCallbacks()
+        setupAppLifecycleObservers()
+    }
+
+    private func setupAppLifecycleObservers() {
+        let center = NotificationCenter.default
+        for name in [
+            UIApplication.willResignActiveNotification,
+            UIApplication.didEnterBackgroundNotification,
+            UIApplication.willTerminateNotification
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.persistPlaybackPosition(force: true)
+                }
+            }
+        }
     }
 
     func syncDSPSettings() {
@@ -299,6 +321,7 @@ final class PlaybackStateManager {
             if dur > 0 {
                 self.duration = dur
             }
+            self.persistPlaybackPosition(force: true)
             self.schedulePreloadNext()
         }
 
@@ -307,6 +330,7 @@ final class PlaybackStateManager {
             self.updateActiveLyricIndexOnly(seconds)
             if updateProgress {
                 self.currentTime = seconds
+                self.persistPlaybackPosition(force: false)
             }
         }
 
@@ -314,6 +338,9 @@ final class PlaybackStateManager {
             guard let self else { return }
             if self.isPlaying != playing {
                 self.isPlaying = playing
+            }
+            if !playing {
+                self.persistPlaybackPosition(force: true)
             }
         }
 
@@ -398,8 +425,9 @@ final class PlaybackStateManager {
         let meta = makePlaybackMeta(for: track)
         applyMetadataToState(meta, resetTime: seekTo == nil)
         if let seekTo {
-            currentTime = seekTo
+            updateCurrentTime(seekTo)
         }
+        persistPlaybackPosition(force: true)
 
         engine.loadTrack(url: streamURL, meta: meta, autoPlay: autoPlay, seekTo: seekTo)
 
@@ -496,6 +524,7 @@ final class PlaybackStateManager {
         guard time.isFinite && time >= 0 else { return }
         currentTime = time
         updateActiveLyricIndexOnly(time)
+        persistPlaybackPosition(force: true)
         engine.seek(to: time)
     }
 
@@ -646,6 +675,7 @@ final class PlaybackStateManager {
             canvasUrl = ""
             duration = 0
             currentTime = 0
+            clearPersistedPlaybackPosition()
             clearLyricsState()
             return
         }
@@ -698,6 +728,7 @@ final class PlaybackStateManager {
         applyMetadataToState(updatedMeta, resetTime: true)
         isPlaying = true
         saveQueueState()
+        persistPlaybackPosition(force: true)
 
         if let nextActive = currentTrack {
             if !nextActive.isPreview {
@@ -1224,6 +1255,32 @@ final class PlaybackStateManager {
         }
     }
 
+    private func persistPlaybackPosition(force: Bool) {
+        let trackId = currentTrackId
+        guard !trackId.isEmpty else { return }
+        let time = currentTime.isFinite ? max(0, currentTime) : 0
+        if !force && trackId == lastPersistedTrackId && abs(time - lastPersistedPlaybackTime) < 2.0 {
+            return
+        }
+        lastPersistedTrackId = trackId
+        lastPersistedPlaybackTime = time
+        let defaults = UserDefaults.standard
+        defaults.set(trackId, forKey: Self.savedPlaybackTrackIdKey)
+        defaults.set(time, forKey: Self.savedPlaybackTimeKey)
+        if duration.isFinite && duration > 0 {
+            defaults.set(duration, forKey: Self.savedPlaybackDurationKey)
+        }
+    }
+
+    private func clearPersistedPlaybackPosition() {
+        lastPersistedTrackId = ""
+        lastPersistedPlaybackTime = -1
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: Self.savedPlaybackTrackIdKey)
+        defaults.removeObject(forKey: Self.savedPlaybackTimeKey)
+        defaults.removeObject(forKey: Self.savedPlaybackDurationKey)
+    }
+
     func restoreSavedQueueIfNeeded() {
         guard !hasRestoredQueue else { return }
         hasRestoredQueue = true
@@ -1236,7 +1293,34 @@ final class PlaybackStateManager {
         nativeQueue = blob.tracks
         queueIndex = min(max(blob.queueIndex, 0), blob.tracks.count - 1)
         syncQueueDictionaries()
-        loadAndPlayCurrent(autoPlay: false)
+
+        var restoredSeek: Double? = nil
+        var fallbackDuration: Double = 0
+        if let track = currentTrack {
+            let defaults = UserDefaults.standard
+            if defaults.string(forKey: Self.savedPlaybackTrackIdKey) == track.id {
+                let savedTime = defaults.double(forKey: Self.savedPlaybackTimeKey)
+                let savedDur = defaults.double(forKey: Self.savedPlaybackDurationKey)
+                let knownDur = track.duration > 0 ? track.duration : savedDur
+                if track.duration <= 0 && savedDur > 0 {
+                    fallbackDuration = savedDur
+                }
+                if savedTime.isFinite && savedTime >= 1.0 {
+                    if knownDur > 5.0 {
+                        if savedTime < knownDur - 1.5 {
+                            restoredSeek = min(savedTime, max(0, knownDur - 1.0))
+                        }
+                    } else {
+                        restoredSeek = savedTime
+                    }
+                }
+            }
+        }
+
+        loadAndPlayCurrent(autoPlay: false, seekTo: restoredSeek)
+        if duration <= 0 && fallbackDuration > 0 {
+            duration = fallbackDuration
+        }
     }
 
     // MARK: - Native Navigation Helpers

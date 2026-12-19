@@ -322,7 +322,6 @@ struct NativePlaylistDetailView: View {
         }
         .listStyle(.plain)
         .environment(\.editMode, .constant(isReordering ? .active : .inactive))
-        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !livePlaylist.isSmart {

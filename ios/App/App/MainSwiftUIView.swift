@@ -1,27 +1,55 @@
 import SwiftUI
 import UIKit
 
+enum JamMainTab: Hashable {
+    case home
+    case playlists
+    case search
+}
+
 struct MainSwiftUIView: View {
     private var state: PlaybackStateManager { .shared }
     private var store: LibraryStore { .shared }
-    @State private var selectedTab: String = "library"
+    @State private var selectedTab: JamMainTab = .home
     @State private var browseMode: JamLibraryBrowseMode = .home
-    @State private var isSearchActive: Bool = false
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
     @State private var showThemePicker: Bool = false
     @State private var showAudioSettings: Bool = false
-    @State private var nativeNavPath = NavigationPath()
-    @FocusState private var isSearchFieldFocused: Bool
+    @State private var homeNavPath = NavigationPath()
+    @State private var playlistsNavPath = NavigationPath()
+    @State private var searchNavPath = NavigationPath()
     @State private var themeChangePulse: Int = 0
     @State private var qualityChangePulse: Int = 0
 
-    private var showNativeHome: Bool {
-        selectedTab == "library" && !isSearchActive
-    }
-
-    private var showNativePlaylists: Bool {
-        selectedTab == "playlists" && !isSearchActive
+    private var tabSelectionBinding: Binding<JamMainTab> {
+        Binding(
+            get: { selectedTab },
+            set: { newValue in
+                if newValue == selectedTab {
+                    switch newValue {
+                    case .home:
+                        if !homeNavPath.isEmpty {
+                            homeNavPath = NavigationPath()
+                        } else if browseMode != .home {
+                            withAnimation {
+                                browseMode = .home
+                            }
+                        }
+                    case .playlists:
+                        if !playlistsNavPath.isEmpty {
+                            playlistsNavPath = NavigationPath()
+                        }
+                    case .search:
+                        if !searchNavPath.isEmpty {
+                            searchNavPath = NavigationPath()
+                        }
+                    }
+                } else {
+                    selectedTab = newValue
+                }
+            }
+        )
     }
 
     var body: some View {
@@ -36,218 +64,79 @@ struct MainSwiftUIView: View {
     }
 
     private var mainAppView: some View {
-        NavigationStack(path: $nativeNavPath) {
-            ZStack {
-                if showNativeHome {
+        TabView(selection: tabSelectionBinding) {
+            Tab("Home", systemImage: "house", value: JamMainTab.home) {
+                NavigationStack(path: $homeNavPath) {
                     NativeHomeView(
                         browseMode: browseMode,
                         onNavigate: { route in
-                            nativeNavPath.append(route)
+                            homeNavPath.append(route)
                         }
                     )
+                    .navigationDestination(for: JamNativeRoute.self) { route in
+                        nativeDestinationView(for: route, path: $homeNavPath)
+                    }
+                    .navigationTitle("")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        sharedTopBarToolbar(showBrowseMenu: true)
+                    }
                 }
+            }
 
-                if showNativePlaylists {
+            Tab("Playlists", systemImage: "list.triangle", value: JamMainTab.playlists) {
+                NavigationStack(path: $playlistsNavPath) {
                     NativePlaylistsView(
                         onSelectPlaylist: { playlist in
-                            nativeNavPath.append(JamNativeRoute.playlist(playlist))
+                            playlistsNavPath.append(JamNativeRoute.playlist(playlist))
                         }
                     )
                     .background(Color(.systemBackground))
+                    .navigationDestination(for: JamNativeRoute.self) { route in
+                        nativeDestinationView(for: route, path: $playlistsNavPath)
+                    }
+                    .navigationTitle("")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        sharedTopBarToolbar(showBrowseMenu: false)
+                    }
                 }
+            }
 
-                if isSearchActive {
+            Tab(value: JamMainTab.search, role: .search) {
+                NavigationStack(path: $searchNavPath) {
                     NativeSearchView(
                         query: searchQuery,
                         onNavigate: { route in
-                            isSearchFieldFocused = false
-                            nativeNavPath.append(route)
+                            searchNavPath.append(route)
                         }
                     )
-                }
-            }
-            .navigationDestination(for: JamNativeRoute.self) { route in
-                switch route {
-                case .playlist(let playlist):
-                    NativePlaylistDetailView(
-                        playlist: playlist,
-                        onNavigate: { nextRoute in
-                            nativeNavPath.append(nextRoute)
-                        }
-                    )
-                case .album(let albumRoute):
-                    NativeAlbumDetailView(
-                        route: albumRoute,
-                        onNavigate: { nextRoute in
-                            nativeNavPath.append(nextRoute)
-                        }
-                    )
-                case .artist(let artistRoute):
-                    NativeArtistDetailView(
-                        route: artistRoute,
-                        onNavigate: { nextRoute in
-                            nativeNavPath.append(nextRoute)
-                        }
-                    )
-                }
-            }
-            .navigationTitle("")
-            .navigationBarTitleDisplayMode(.inline)
-            .safeAreaPadding(.bottom, state.hasSong ? 76 : 0)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    if showNativeHome {
-                        Menu {
-                            Picker("Browse", selection: $browseMode) {
-                                ForEach(JamLibraryBrowseMode.allCases) { mode in
-                                    Label(mode.rawValue, systemImage: mode.sfSymbol)
-                                        .tag(mode)
-                                }
-                            }
-                        } label: {
-                            Image(systemName: "rectangle.stack")
-                        }
+                    .navigationDestination(for: JamNativeRoute.self) { route in
+                        nativeDestinationView(for: route, path: $searchNavPath)
                     }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: {
-                        themeChangePulse += 1
-                        showThemePicker = true
-                    }) {
-                        Image(systemName: "paintpalette")
-                            .symbolEffect(.bounce, value: themeChangePulse)
-                    }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        ForEach([
-                            ("Lossless", "original"),
-                            ("Data Saver", "320")
-                        ], id: \.1) { quality in
-                            Button(action: {
-                                PlaybackStateManager.shared.setQuality(quality.1)
-                                qualityChangePulse += 1
-                            }) {
-                                Text(quality.0)
-                                if state.currentQuality == quality.1 {
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        }
-
-                        Divider()
-
-                        Button {
-                            showAudioSettings = true
-                        } label: {
-                            Label("Audio & Equalizer", systemImage: "slider.vertical.3")
-                        }
-
-                        Divider()
-
-                        Button(role: .destructive) {
-                            nativeNavPath = NavigationPath()
-                            store.signOut()
-                        } label: {
-                            Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                        .tint(.red)
-                    } label: {
-                        Image(systemName: "gear")
-                            .symbolEffect(.bounce, value: qualityChangePulse)
-                    }
-                }
-
-                ToolbarItemGroup(placement: .bottomBar) {
-                    if isSearchActive {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .frame(width: 44, height: 44)
-                                .foregroundStyle(.secondary)
-
-                            TextField("Search", text: $searchQuery)
-                                .focused($isSearchFieldFocused)
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                                .submitLabel(.search)
-
-                                Button(action: {
-                                    isSearchFieldFocused = false
-                                    isSearchActive = false
-                                    searchQuery = ""
-                                }) {
-                                    Image(systemName: "xmark")
-                                        .foregroundStyle(.secondary)
-                                        .frame(width: 44, height: 44)
-                                }
-                                .buttonStyle(.plain)
-                        }
-
-                    } else {
-                        Button(action: {
-                            withAnimation {
-                                if selectedTab == "library" && browseMode != .home {
-                                    browseMode = .home
-                                }
-                                nativeNavPath = NavigationPath()
-                                selectedTab = "library"
-                            }
-                        }) {
-                            Image(systemName: selectedTab == "library" ? "house.fill" : "house")
-                                .frame(width: 44, height: 44)
-                        }
-                        .foregroundStyle(selectedTab == "library" ? .primary : .secondary)
-
-                        Button(action: {
-                            withAnimation {
-                                if selectedTab == "playlists" {
-                                    nativeNavPath = NavigationPath()
-                                }
-                                selectedTab = "playlists"
-                            }
-                            Task { await LibraryStore.shared.loadPlaylists() }
-                        }) {
-                            Image(systemName: "list.triangle")
-                                .frame(width: 44, height: 44)
-                        }
-                        .foregroundStyle(selectedTab == "playlists" ? .primary : .secondary)
-
-                        Spacer()
-
-                        Button(action: {
-                            withAnimation {
-                                nativeNavPath = NavigationPath()
-                                isSearchActive = true
-                            }
-                            Task { await LibraryStore.shared.loadTracksLibrary() }
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                                isSearchFieldFocused = true
-                            }
-                        }) {
-                            Image(systemName: "magnifyingglass")
-                                .frame(width: 44, height: 44)
-                        }
-                        .buttonStyle(.plain)
+                    .navigationTitle("Search")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .searchable(text: $searchQuery, prompt: "Search songs, artists, and albums")
+                    .toolbar {
+                        sharedTopBarToolbar(showBrowseMenu: false)
                     }
                 }
             }
         }
-        .overlay(alignment: .bottom) {
-            if state.hasSong {
-                MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, nativeNavPath.isEmpty ? 64 : 8)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tabViewBottomAccessory {
+            MiniPlayerView(showExpandedPlayer: $showExpandedPlayer)
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            switch newTab {
+            case .home:
+                break
+            case .playlists:
+                Task { await LibraryStore.shared.loadPlaylists() }
+            case .search:
+                Task { await LibraryStore.shared.loadTracksLibrary() }
             }
         }
-        .ignoresSafeArea(.keyboard)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: state.hasSong)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isSearchActive)
-        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: nativeNavPath.isEmpty)
         .task {
             await state.loadCanvasMap()
             await store.loadHomeData()
@@ -256,8 +145,14 @@ struct MainSwiftUIView: View {
         .onChange(of: state.pendingNativeRoute) { _, route in
             guard let route else { return }
             state.pendingNativeRoute = nil
-            isSearchFieldFocused = false
-            nativeNavPath.append(route)
+            switch selectedTab {
+            case .home:
+                homeNavPath.append(route)
+            case .playlists:
+                playlistsNavPath.append(route)
+            case .search:
+                searchNavPath.append(route)
+            }
         }
         .sheet(isPresented: $showExpandedPlayer) {
             ExpandedPlayerView()
@@ -275,45 +170,159 @@ struct MainSwiftUIView: View {
                 .presentationDragIndicator(.visible)
         }
     }
+
+    @ViewBuilder
+    private func nativeDestinationView(for route: JamNativeRoute, path: Binding<NavigationPath>) -> some View {
+        switch route {
+        case .playlist(let playlist):
+            NativePlaylistDetailView(
+                playlist: playlist,
+                onNavigate: { nextRoute in
+                    path.wrappedValue.append(nextRoute)
+                }
+            )
+        case .album(let albumRoute):
+            NativeAlbumDetailView(
+                route: albumRoute,
+                onNavigate: { nextRoute in
+                    path.wrappedValue.append(nextRoute)
+                }
+            )
+        case .artist(let artistRoute):
+            NativeArtistDetailView(
+                route: artistRoute,
+                onNavigate: { nextRoute in
+                    path.wrappedValue.append(nextRoute)
+                }
+            )
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func sharedTopBarToolbar(showBrowseMenu: Bool) -> some ToolbarContent {
+        if showBrowseMenu {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Picker("Browse", selection: $browseMode) {
+                        ForEach(JamLibraryBrowseMode.allCases) { mode in
+                            Label(mode.rawValue, systemImage: mode.sfSymbol)
+                                .tag(mode)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "square.on.circle")
+                }
+            }
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: {
+                themeChangePulse += 1
+                showThemePicker = true
+            }) {
+                Image(systemName: "paintpalette")
+                    .symbolEffect(.bounce, value: themeChangePulse)
+            }
+        }
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                ForEach([
+                    ("Lossless", "original"),
+                    ("Data Saver", "320")
+                ], id: \.1) { quality in
+                    Button(action: {
+                        PlaybackStateManager.shared.setQuality(quality.1)
+                        qualityChangePulse += 1
+                    }) {
+                        Text(quality.0)
+                        if state.currentQuality == quality.1 {
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                }
+
+                Divider()
+
+                Button {
+                    showAudioSettings = true
+                } label: {
+                    Label("Audio & Equalizer", systemImage: "slider.vertical.3")
+                }
+
+                Divider()
+
+                Button(role: .destructive) {
+                    homeNavPath = NavigationPath()
+                    playlistsNavPath = NavigationPath()
+                    searchNavPath = NavigationPath()
+                    selectedTab = .home
+                    store.signOut()
+                } label: {
+                    Label("Sign Out", systemImage: "rectangle.portrait.and.arrow.right")
+                }
+                .tint(.red)
+            } label: {
+                Image(systemName: "gear")
+                    .symbolEffect(.bounce, value: qualityChangePulse)
+            }
+        }
+    }
 }
 
 struct MiniPlayerView: View {
     private var state: PlaybackStateManager { .shared }
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
     @Binding var showExpandedPlayer: Bool
 
+    private var isInline: Bool {
+        placement == .inline
+    }
+
     var body: some View {
-        HStack(spacing: 12) {
+        let artSize: CGFloat = isInline ? 30 : 36
+        let artCorner: CGFloat = isInline ? 6 : 7
+
+        HStack(spacing: isInline ? 8 : 10) {
             Button {
-                showExpandedPlayer = true
+                if state.hasSong {
+                    showExpandedPlayer = true
+                }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: isInline ? 8 : 10) {
                     AsyncImage(url: URL(string: state.coverUrl)) { phase in
                         switch phase {
                         case .success(let image):
                             image
                                 .resizable()
                                 .aspectRatio(contentMode: .fill)
-                        case .failure:
-                            Image(systemName: "music.note")
-                                .font(.system(size: 18, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        case .empty:
-                            ProgressView()
+                        case .failure, .empty:
+                            RoundedRectangle(cornerRadius: artCorner, style: .continuous)
+                                .fill(Color(.tertiarySystemFill))
+                                .overlay(
+                                    Image(systemName: "music.note")
+                                        .font(.system(size: isInline ? 13 : 16, weight: .medium))
+                                        .foregroundStyle(.secondary)
+                                )
                         @unknown default:
-                            ProgressView()
+                            RoundedRectangle(cornerRadius: artCorner, style: .continuous)
+                                .fill(Color(.tertiarySystemFill))
                         }
                     }
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .glassEffect(in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: artSize, height: artSize)
+                    .clipShape(RoundedRectangle(cornerRadius: artCorner, style: .continuous))
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        MarqueeText(text: state.title.isEmpty ? "Not Playing" : state.title, font: .headline)
-                            .fontWeight(.semibold)
+                    VStack(alignment: .leading, spacing: 1) {
+                        MarqueeText(
+                            text: state.hasSong ? state.title : "Not Playing",
+                            font: .subheadline
+                        )
+                        .fontWeight(.semibold)
+                        .foregroundStyle(state.hasSong ? .primary : .secondary)
 
-                        if !state.artist.isEmpty {
+                        if state.hasSong && !state.artist.isEmpty {
                             Text(state.artist)
-                                .font(.subheadline)
+                                .font(isInline ? .caption2 : .caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                         }
@@ -324,38 +333,46 @@ struct MiniPlayerView: View {
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: 4) {
-                Button(action: { state.triggerPrev() }) {
-                    Image(systemName: "backward.fill")
-                        .imageScale(.large)
-                        .frame(width: 44, height: 44)
+            HStack(spacing: isInline ? 2 : 4) {
+                if !isInline {
+                    Button(action: { state.triggerPrev() }) {
+                        Image(systemName: "backward.fill")
+                            .font(.subheadline)
+                            .frame(width: 34, height: 36)
+                    }
+                    .buttonStyle(TransportButtonStyle())
+                    .disabled(!state.hasSong)
+                    .opacity(state.hasSong ? 1.0 : 0.4)
                 }
-                .buttonStyle(TransportButtonStyle())
 
                 Button(action: { state.togglePlayPause() }) {
                     Image(systemName: state.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title2)
+                        .font(isInline ? .body.weight(.semibold) : .title3)
                         .contentTransition(.symbolEffect(.replace))
                         .animation(.snappy(duration: 0.22), value: state.isPlaying)
-                        .frame(width: 44, height: 44)
+                        .frame(width: isInline ? 32 : 38, height: isInline ? 32 : 36)
                 }
                 .buttonStyle(TransportButtonStyle())
+                .disabled(!state.hasSong)
+                .opacity(state.hasSong ? 1.0 : 0.4)
 
                 Button(action: { state.triggerNext() }) {
                     Image(systemName: "forward.fill")
-                        .imageScale(.large)
-                        .frame(width: 44, height: 44)
+                        .font(.subheadline)
+                        .frame(width: isInline ? 30 : 34, height: isInline ? 32 : 36)
                 }
                 .buttonStyle(TransportButtonStyle())
+                .disabled(!state.hasSong)
+                .opacity(state.hasSong ? 1.0 : 0.4)
             }
             .fixedSize()
         }
-        .padding(.horizontal)
-        .padding(.vertical, 6)
-        .glassEffect()
+        .padding(.horizontal, isInline ? 12 : 14)
         .contentShape(Rectangle())
         .onTapGesture {
-            showExpandedPlayer = true
+            if state.hasSong {
+                showExpandedPlayer = true
+            }
         }
     }
 }

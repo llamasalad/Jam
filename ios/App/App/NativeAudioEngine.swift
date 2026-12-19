@@ -38,6 +38,7 @@ final class NativeAudioEngine: NSObject {
     private var currentMeta: NativeTrackPlaybackMeta?
     private var currentDuration: Double = 0.0
     private var pendingSeekPosition: Double? = nil
+    private var shouldPlayAfterPendingSeek: Bool = false
     private var recentSeekTarget: (time: Double, timestamp: CFTimeInterval)? = nil
 
     // Callbacks wired by PlaybackStateManager
@@ -63,6 +64,9 @@ final class NativeAudioEngine: NSObject {
     }
 
     var currentElapsedSeconds: Double {
+        if let pending = pendingSeekPosition {
+            return pending
+        }
         let ct = player?.currentTime().seconds ?? 0
         return ct.isNaN ? 0 : ct
     }
@@ -78,6 +82,9 @@ final class NativeAudioEngine: NSObject {
                 }
             }
             recentSeekTarget = nil
+        }
+        if let pending = pendingSeekPosition {
+            return pending
         }
         guard let player else { return 0 }
         let ct = player.currentTime().seconds
@@ -216,7 +223,9 @@ final class NativeAudioEngine: NSObject {
         artworkGeneration += 1
         currentMeta = meta
         currentDuration = meta.duration
-        pendingSeekPosition = seekTo
+        let validSeek = (seekTo != nil && seekTo!.isFinite && seekTo! > 0) ? seekTo : nil
+        pendingSeekPosition = validSeek
+        shouldPlayAfterPendingSeek = autoPlay
         uiTimeTickCount = 0
 
         teardownPlayer()
@@ -229,13 +238,13 @@ final class NativeAudioEngine: NSObject {
         self.player = queuePlayer
         attachAudioMixIfNeeded(to: playerItem, meta: meta)
 
-        if autoPlay && seekTo == nil {
+        if autoPlay && validSeek == nil {
             try? AVAudioSession.sharedInstance().setActive(true)
             queuePlayer.play()
             updateNowPlayingInfo(elapsed: 0.0, rate: 1.0)
             onPlayingChanged?(true)
         } else {
-            updateNowPlayingInfo(elapsed: seekTo ?? 0.0, rate: 0.0)
+            updateNowPlayingInfo(elapsed: validSeek ?? 0.0, rate: 0.0)
             if !autoPlay {
                 onPlayingChanged?(false)
             }
@@ -246,7 +255,6 @@ final class NativeAudioEngine: NSObject {
         }
 
         let itemId = ObjectIdentifier(playerItem)
-        let shouldAutoPlayAfterSeek = autoPlay
         let statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -257,15 +265,19 @@ final class NativeAudioEngine: NSObject {
                         self.currentDuration = dur
                     }
                     if let targetSeek = self.pendingSeekPosition {
-                        self.pendingSeekPosition = nil
                         let cmTime = CMTime(seconds: targetSeek, preferredTimescale: 1000)
-                        self.player?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+                        self.player?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
                             Task { @MainActor [weak self] in
-                                guard let self else { return }
-                                if shouldAutoPlayAfterSeek {
+                                guard let self, self.player?.currentItem === item else { return }
+                                if finished && self.pendingSeekPosition == targetSeek {
+                                    self.pendingSeekPosition = nil
+                                }
+                                if self.shouldPlayAfterPendingSeek {
+                                    self.shouldPlayAfterPendingSeek = false
                                     self.play()
                                 }
                                 self.updateNowPlayingInfo(elapsed: targetSeek)
+                                self.onTimeUpdate?(targetSeek, true)
                                 self.onReady?(self.currentDuration)
                             }
                         }
@@ -283,7 +295,7 @@ final class NativeAudioEngine: NSObject {
         let uiInterval = CMTime(seconds: 0.05, preferredTimescale: CMTimeScale(NSEC_PER_SEC))
         uiTimeObserverToken = queuePlayer.addPeriodicTimeObserver(forInterval: uiInterval, queue: .main) { [weak self] time in
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                guard let self, self.pendingSeekPosition == nil else { return }
                 let ct = CMTimeGetSeconds(time)
                 if !ct.isNaN && ct >= 0 {
                     self.uiTimeTickCount += 1
@@ -298,6 +310,9 @@ final class NativeAudioEngine: NSObject {
                 guard let self else { return }
                 if observedPlayer.timeControlStatus != .waitingToPlayAtSpecifiedRate {
                     let playing = observedPlayer.timeControlStatus == .playing
+                    if !playing && self.shouldPlayAfterPendingSeek {
+                        return
+                    }
                     self.onPlayingChanged?(playing)
                 }
             }
@@ -341,12 +356,19 @@ final class NativeAudioEngine: NSObject {
     func play() {
         guard let player, player.currentItem != nil else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
+        if pendingSeekPosition != nil, player.currentItem?.status != .readyToPlay {
+            shouldPlayAfterPendingSeek = true
+            onPlayingChanged?(true)
+            return
+        }
+        shouldPlayAfterPendingSeek = false
         player.play()
         updateNowPlayingInfo(rate: 1.0)
         onPlayingChanged?(true)
     }
 
     func pause() {
+        shouldPlayAfterPendingSeek = false
         player?.pause()
         updateNowPlayingInfo(rate: 0.0)
         onPlayingChanged?(false)
@@ -354,6 +376,10 @@ final class NativeAudioEngine: NSObject {
 
     func togglePlayPause() {
         guard let player, player.currentItem != nil else { return }
+        if shouldPlayAfterPendingSeek {
+            pause()
+            return
+        }
         if player.timeControlStatus == .paused || player.rate == 0 {
             play()
         } else {
@@ -365,6 +391,13 @@ final class NativeAudioEngine: NSObject {
         guard let player, seconds.isFinite else { return }
         let clamped = max(0, seconds)
         recentSeekTarget = (clamped, CACurrentMediaTime())
+        if pendingSeekPosition != nil, player.currentItem?.status != .readyToPlay {
+            pendingSeekPosition = clamped
+            updateNowPlayingInfo(elapsed: clamped)
+            onTimeUpdate?(clamped, true)
+            return
+        }
+        pendingSeekPosition = nil
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 1000)
         player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
             Task { @MainActor [weak self] in
@@ -379,6 +412,9 @@ final class NativeAudioEngine: NSObject {
     func stopAndClear() {
         isManuallyChangingItem = true
         defer { isManuallyChangingItem = false }
+        pendingSeekPosition = nil
+        shouldPlayAfterPendingSeek = false
+        recentSeekTarget = nil
         teardownPlayer()
         currentMeta = nil
         currentDuration = 0

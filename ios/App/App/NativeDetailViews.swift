@@ -56,7 +56,6 @@ struct NativeAlbumDetailView: View {
         .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
         .ignoresSafeArea(edges: .top)
-        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
@@ -282,7 +281,6 @@ struct NativeArtistDetailView: View {
         .listStyle(.plain)
         .contentMargins(.top, 0, for: .scrollContent)
         .ignoresSafeArea(edges: .top)
-        .safeAreaPadding(.bottom, playback.hasSong ? 76 : 0)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .refreshable {
