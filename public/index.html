@@ -108,6 +108,14 @@
       </svg>
       Remove from Playlist
     </div>
+    <div class="ctx-item" id="ctx-remove-from-queue" style="display:none;color:var(--danger)">
+      <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </svg>
+      Remove from Queue
+    </div>
     <div id="ctx-playlists"></div>
     <div class="ctx-item" id="ctx-delete-playlist" style="display:none;color:var(--danger)">
       <svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -122,6 +130,14 @@
   <div id="modal-new" class="modal-overlay" style="display:none">
     <div class="modal">
       <h3>New Playlist</h3>
+      <div class="edit-pl-avatar-wrap"
+        style="display:flex;flex-direction:column;align-items:center;margin-bottom:4px;gap:8px;">
+        <div id="new-pl-preview" class="playlist-icon"
+          style="width:80px;height:80px;font-size:36px;border-radius:10px;cursor:pointer;background:var(--surface3);overflow:hidden;display:flex;align-items:center;justify-content:center;">
+          ♫</div>
+        <button id="new-pl-upload-btn" type="button" class="btn-cancel pl-upload-btn">Add Image</button>
+        <input type="file" id="new-pl-image-input" accept="image/*" style="display:none;" />
+      </div>
       <input id="modal-name-input" placeholder="Playlist name" autocomplete="off" />
       <div class="modal-btns">
         <button id="modal-cancel" class="btn-cancel">Cancel</button>
@@ -136,8 +152,7 @@
         <div id="edit-pl-preview" class="playlist-icon"
           style="width:80px;height:80px;font-size:36px;border-radius:10px;cursor:pointer;background:var(--surface3);overflow:hidden;display:flex;align-items:center;justify-content:center;">
           ♫</div>
-        <button id="edit-pl-upload-btn" class="lyrics-timing-btn"
-          style="padding:4px 8px;font-size:11px;">change</button>
+        <button id="edit-pl-upload-btn" type="button" class="btn-cancel pl-upload-btn">Change</button>
         <input type="file" id="edit-pl-image-input" accept="image/*" style="display:none;" />
       </div>
       <input id="edit-pl-name-input" placeholder="Playlist name" autocomplete="off" />
@@ -165,11 +180,72 @@
       </div>
     </div>
   </div>
+  <div id="modal-audio-settings" class="modal-overlay" style="display:none">
+    <div class="modal audio-settings-modal">
+      <div class="audio-settings-header">
+        <h3>Settings</h3>
+        <button id="audio-settings-close" class="audio-settings-close" type="button"
+          aria-label="Close settings">✕</button>
+      </div>
+      <div class="audio-settings-card">
+        <div class="audio-settings-row">
+          <div class="audio-settings-text">
+            <div class="audio-settings-title">Streaming Quality</div>
+            <div class="audio-settings-sub" id="audio-quality-subtitle">Lossless original audio</div>
+          </div>
+          <div class="audio-quality-segmented">
+            <button type="button" class="audio-quality-btn quality-option" data-quality="original">Lossless</button>
+            <button type="button" class="audio-quality-btn quality-option" data-quality="320">Data Saver</button>
+          </div>
+        </div>
+      </div>
+      <div class="audio-settings-card">
+        <div class="audio-settings-row">
+          <div class="audio-settings-text">
+            <div class="audio-settings-title">Volume Normalization</div>
+            <div class="audio-settings-sub">Balance loudness automatically across all songs</div>
+          </div>
+          <label class="audio-toggle">
+            <input type="checkbox" id="audio-norm-toggle" />
+            <span class="audio-toggle-slider"></span>
+          </label>
+        </div>
+      </div>
+      <div class="audio-settings-card">
+        <div class="audio-settings-row">
+          <div class="audio-settings-text">
+            <div class="audio-settings-title">Multiband Equalizer</div>
+          </div>
+          <div class="audio-settings-row-actions">
+            <button id="audio-eq-reset" class="audio-eq-reset-btn" type="button" style="display:none">Reset</button>
+            <label class="audio-toggle">
+              <input type="checkbox" id="audio-eq-toggle" />
+              <span class="audio-toggle-slider"></span>
+            </label>
+          </div>
+        </div>
+        <div id="audio-eq-controls" class="audio-eq-controls">
+          <div id="audio-eq-presets" class="eq-presets-row"></div>
+          <div id="audio-eq-bands" class="eq-sliders-grid"></div>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="app">
     <nav id="sidebar">
       <div class="sidebar-logo">Jam!</div>
       <ul class="sidebar-nav">
         <li class="sidebar-item active" data-tab="library">
+          <span class="sidebar-label">Home</span>
+          <div class="sidebar-marquee">
+            <div class="sidebar-marquee-track">
+              Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home
+              &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp;
+              Home &nbsp;·&nbsp; Home &nbsp;·&nbsp; Home &nbsp;·&nbsp;
+            </div>
+          </div>
+        </li>
+        <li class="sidebar-item" data-tab="catalog">
           <span class="sidebar-label">Library</span>
           <div class="sidebar-marquee">
             <div class="sidebar-marquee-track">
@@ -186,17 +262,6 @@
               Playlists &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists
               &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists &nbsp;·&nbsp; Playlists
               &nbsp;·&nbsp; Playlists &nbsp;·&nbsp;
-            </div>
-          </div>
-        </li>
-        <li class="sidebar-item" id="sidebar-sort-item">
-          <span class="sidebar-label" id="sidebar-sort-label">Sort</span>
-          <div class="sidebar-marquee">
-            <div class="sidebar-marquee-track" id="sidebar-sort-marquee-track">
-              Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort
-              &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort &nbsp;·&nbsp; Sort
-              &nbsp;·&nbsp;
-              Sort &nbsp;·&nbsp;
             </div>
           </div>
         </li>
@@ -221,22 +286,16 @@
           <li class="sidebar-theme-option" data-theme="abyss-theme">Abyss</li>
           <li class="sidebar-theme-option" data-theme="aurielle-theme">Aurielle</li>
         </ul>
-        <li class="sidebar-item sidebar-quality" id="sidebar-quality-item">
-          <span class="sidebar-label">Quality</span>
+        <li class="sidebar-item" id="sidebar-settings-item">
+          <span class="sidebar-label">Settings</span>
           <div class="sidebar-marquee">
             <div class="sidebar-marquee-track">
-              Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality
-              &nbsp;·&nbsp; Quality
-              &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp; Quality &nbsp;·&nbsp;
-              Quality
-              &nbsp;·&nbsp; Quality &nbsp;·&nbsp;
+              Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings
+              &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings
+              &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp;
             </div>
           </div>
         </li>
-        <ul class="sidebar-quality-dropdown" id="sidebar-quality-dropdown">
-          <li class="sidebar-quality-option" data-quality="original">Lossless</li>
-          <li class="sidebar-quality-option" data-quality="320">Data Saver</li>
-        </ul>
       </ul>
       <div class="sidebar-item" id="sidebar-update" style="display:none;">
         <span class="sidebar-label" style="color:var(--accent);">Update ↻</span>
@@ -272,7 +331,7 @@
           </svg>
         </button>
         <div id="header-top-actions">
-          <button id="sort-btn">
+          <button id="sort-btn" style="display:none">
             <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
               <path d="M0 0h24v24H0z" fill="none" />
               <path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
@@ -323,11 +382,7 @@
                   d="M12 15.5A3.5 3.5 0 0 1 8.5 12A3.5 3.5 0 0 1 12 8.5a3.5 3.5 0 0 1 3.5 3.5a3.5 3.5 0 0 1-3.5 3.5m7.43-2.53c.04-.32.07-.64.07-.97s-.03-.66-.07-1l2.11-1.63c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.31-.61-.22l-2.49 1c-.52-.39-1.06-.73-1.69-.98l-.37-2.65A.506.506 0 0 0 14 2h-4c-.25 0-.46.18-.5.42l-.37 2.65c-.63.25-1.17.59-1.69.98l-2.49-1c-.22-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64L4.57 11c-.04.34-.07.67-.07 1s.03.65.07.97l-2.11 1.66c-.19.15-.25.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1.01c.52.4 1.06.74 1.69.99l.37 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.37-2.65c.63-.26 1.17-.59 1.69-.99l2.49 1.01c.22.08.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64z" />
               </svg>
             </button>
-            <div id="settings-menu">
-              <div class="ctx-label" style="padding: 6px 12px; text-align: left;">Quality</div>
-              <div class="ctx-item quality-option" data-quality="original">Lossless</div>
-              <div class="ctx-item quality-option" data-quality="320">Data Saver</div>
-            </div>
+            <div id="settings-menu" style="display:none"></div>
           </div>
         </div>
       </div>
@@ -438,6 +493,33 @@
           </div>
         </div>
         <div id="track-list"></div>
+      </div>
+      <div id="view-catalog">
+        <div class="catalog-header">
+          <div class="catalog-segmented" id="catalog-segmented">
+            <button type="button" class="catalog-seg-btn active" data-catalog-mode="songs">Songs</button>
+            <button type="button" class="catalog-seg-btn" data-catalog-mode="artists">Artists</button>
+            <button type="button" class="catalog-seg-btn" data-catalog-mode="albums">Albums</button>
+          </div>
+          <div class="catalog-subbar">
+            <div class="catalog-title-wrap">
+              <h2 id="catalog-section-title">Songs</h2>
+              <span id="catalog-section-count"></span>
+            </div>
+            <div class="catalog-sort-wrap">
+              <button type="button" id="catalog-sort-btn" class="catalog-sort-btn">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+                  stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M7 15l5 5 5-5" />
+                  <path d="M7 9l5-5 5 5" />
+                </svg>
+                <span id="catalog-sort-label">Title</span>
+              </button>
+              <div id="catalog-sort-menu" class="catalog-sort-menu"></div>
+            </div>
+          </div>
+        </div>
+        <div id="catalog-content"></div>
       </div>
       <div id="view-playlists">
         <div id="playlists-list-view">
@@ -566,6 +648,19 @@
                   </g>
                 </svg>
               </button>
+              <button id="exp-snippet-toggle" class="snippet-on" aria-pressed="true"
+                title="Hide lyric snippet (hold for full lyrics)">
+                <svg class="snippet-icon-on" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em"
+                  viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+                  <path
+                    d="M20 4H4c-1.1 0-2 .9-2 2v16l3.5-3H20c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM7.2 8.7h3.4v3.4l-1.2 2.2H7.8l1-2.2H7.2V8.7zm6.2 0h3.4v3.4l-1.2 2.2H14l1-2.2h-1.6V8.7z" />
+                </svg>
+                <svg class="snippet-icon-off" xmlns="http://www.w3.org/2000/svg" width="1em" height="1em"
+                  viewBox="0 0 24 24" fill="currentColor" fill-rule="evenodd">
+                  <path
+                    d="M20 4H4c-1.1 0-2 .9-2 2v16l3.5-3H20c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 13H4.8L4 17.7V6h16v11zM7.2 8.7h3.4v3.4l-1.2 2.2H7.8l1-2.2H7.2V8.7zm6.2 0h3.4v3.4l-1.2 2.2H14l1-2.2h-1.6V8.7z" />
+                </svg>
+              </button>
               <button id="exp-lyrics-toggle">
                 <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
                   <path d="M0 0h24v24H0z" fill="none" />
@@ -607,6 +702,13 @@
           <div id="exp-desktop-lyrics-scroll">
             <am-lyrics id="exp-desktop-am-lyrics" autoscroll interpolate></am-lyrics>
           </div>
+        </div>
+        <div id="exp-desktop-queue-panel">
+          <div id="exp-desktop-queue-header">
+            <span class="vert-panel-title">UP NEXT</span>
+            <button id="exp-desktop-clear-queue-btn" type="button">clear</button>
+          </div>
+          <div id="exp-desktop-queue-list"></div>
         </div>
       </div>
       <div id="exp-lyrics-card">
@@ -855,24 +957,32 @@
     </div>
   </div>
   <div id="mobile-dock">
-    <div class="dock-item active" data-tab="library">
+    <div class="dock-item active" data-tab="library" title="Home">
       <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 1024 1024">
         <path fill="currentColor"
           d="M192 414v482h640V414L512 147.3zm-52.5-39.6l352-293.3a32 32 0 0 1 41 0l352 293.3A32 32 0 0 1 896 399v529a32 32 0 0 1-32 32H160a32 32 0 0 1-32-32V399a32 32 0 0 1 11.5-24.6" />
       </svg>
     </div>
-    <div class="dock-item" id="dock-search">
-      <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
-        <path fill="currentColor"
-          d="m18.031 16.617l4.283 4.282l-1.415 1.415l-4.282-4.283A8.96 8.96 0 0 1 11 20c-4.968 0-9-4.032-9-9s4.032-9 9-9s9 4.032 9 9a8.96 8.96 0 0 1-1.969 5.617m-2.006-.742A6.98 6.98 0 0 0 18 11c0-3.867-3.133-7-7-7s-7 3.133-7 7s3.133 7 7 7a6.98 6.98 0 0 0 4.875-1.975z" />
+    <div class="dock-item" data-tab="catalog" title="Library">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none"
+        stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="4" y="8" width="16" height="12" rx="2"></rect>
+        <path d="M7 5h10"></path>
+        <path d="M9 2.5h6"></path>
       </svg>
     </div>
-    <div class="dock-item" data-tab="playlists">
+    <div class="dock-item" data-tab="playlists" title="Playlists">
       <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
         <path d="M0 0h24v24H0z" fill="none" />
         <path fill="currentColor" fill-rule="evenodd"
           d="M7 6a1 1 0 0 1-.5.866l-3 1.732A1 1 0 0 1 2 7.732V4.268a1 1 0 0 1 1.5-.866l3 1.732A1 1 0 0 1 7 6m-4 5a1 1 0 1 0 0 2h18a1 1 0 1 0 0-2zm6-5a1 1 0 0 1 1-1h11a1 1 0 1 1 0 2H10a1 1 0 0 1-1-1M3 17a1 1 0 1 0 0 2h18a1 1 0 1 0 0-2z"
           clip-rule="evenodd" />
+      </svg>
+    </div>
+    <div class="dock-item" id="dock-search" title="Search">
+      <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+        <path fill="currentColor"
+          d="m18.031 16.617l4.283 4.282l-1.415 1.415l-4.282-4.283A8.96 8.96 0 0 1 11 20c-4.968 0-9-4.032-9-9s4.032-9 9-9s9 4.032 9 9a8.96 8.96 0 0 1-1.969 5.617m-2.006-.742A6.98 6.98 0 0 0 18 11c0-3.867-3.133-7-7-7s-7 3.133-7 7s3.133 7 7 7a6.98 6.98 0 0 0 4.875-1.975z" />
       </svg>
     </div>
   </div>

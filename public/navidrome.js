@@ -1,5 +1,16 @@
 let allTracksCache = null;
 
+function extractReplayGain(song) {
+  const rg = song?.replayGain;
+  if (!rg || typeof rg !== 'object') return null;
+  const trackGain = typeof rg.trackGain === 'number' && isFinite(rg.trackGain) ? rg.trackGain : null;
+  const albumGain = typeof rg.albumGain === 'number' && isFinite(rg.albumGain) ? rg.albumGain : null;
+  const trackPeak = typeof rg.trackPeak === 'number' && isFinite(rg.trackPeak) ? rg.trackPeak : null;
+  const albumPeak = typeof rg.albumPeak === 'number' && isFinite(rg.albumPeak) ? rg.albumPeak : null;
+  if (trackGain === null && albumGain === null && trackPeak === null && albumPeak === null) return null;
+  return { trackGain, albumGain, trackPeak, albumPeak };
+}
+
 async function fetchWithAuth(endpoint, options = {}) {
   const token = localStorage.getItem('music_token') || '';
   const headers = {
@@ -38,6 +49,7 @@ export async function getTracks(forceRefresh = false) {
       starred: !!song.starred,
       genre: song.genre || '',
       coverUrl: getCoverUrl(song.coverArt),
+      replayGain: extractReplayGain(song),
     };
   });
   return allTracksCache;
@@ -79,7 +91,8 @@ export async function getPlaylist(id) {
         title: song.title || '',
         artist: song.artist || '',
         album: song.album,
-        suffix: song.suffix || 'flac'
+        suffix: song.suffix || 'flac',
+        replayGain: extractReplayGain(song)
       };
     })
   };
@@ -198,6 +211,7 @@ export async function getFavorites() {
     starred: true,
     genre: song.genre || '',
     coverUrl: getCoverUrl(song.coverArt),
+    replayGain: extractReplayGain(song),
   }));
 }
 
@@ -236,6 +250,7 @@ async function getAlbumTracks(albumId) {
     starred: !!song.starred,
     genre: song.genre || '',
     coverUrl: getCoverUrl(song.coverArt),
+    replayGain: extractReplayGain(song),
   }));
 }
 
@@ -271,5 +286,6 @@ export async function getRandomDiscovery() {
     starred: !!song.starred,
     genre: song.genre || '',
     coverUrl: getCoverUrl(song.coverArt),
+    replayGain: extractReplayGain(song),
   }));
 }
