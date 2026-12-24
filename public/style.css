@@ -1532,6 +1532,7 @@ body.player-open #main {
 
 #exp-main-left {
   width: 100%;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1558,6 +1559,7 @@ body.player-open #main {
   box-shadow: 0 20px 60px rgba(0, 0, 0, .5);
   position: relative;
   margin-top: -15px;
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .desktop-lyrics-open #exp-cover-wrap,
@@ -1618,7 +1620,9 @@ body.player-open #main {
 #exp-info {
   text-align: center;
   width: 100%;
+  min-width: 0;
   padding-bottom: 0;
+  transition: margin-top 0.34s cubic-bezier(0.22, 1, 0.36, 1), margin-bottom 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #exp-title {
@@ -1633,10 +1637,24 @@ body.player-open #main {
   white-space: nowrap;
 }
 
+#exp-title.interactable {
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+#exp-title.interactable:hover,
+#expanded-player.has-canvas #exp-title.interactable:hover {
+  color: var(--accent);
+}
+
 #exp-title.marquee-bouncy,
 #player-title.marquee-bouncy,
 #player-artist.marquee-bouncy {
   text-overflow: clip;
+}
+
+#exp-title.marquee-bouncy {
+  text-align: left;
 }
 
 #exp-title .marquee-inner,
@@ -1683,6 +1701,14 @@ body.player-open #main {
   position: relative;
   overflow: hidden;
   margin: 24px;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    height 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-top 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-bottom 0.34s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    transform 0.34s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #exp-lyrics {
@@ -1729,11 +1755,17 @@ body.player-open #main {
 }
 
 #expanded-player.snippet-hidden #exp-lyrics-wrap {
-  display: none !important;
+  height: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+  opacity: 0;
+  transform: translateY(-8px) scale(0.96);
+  overflow: hidden !important;
+  pointer-events: none;
 }
 
 #expanded-player.snippet-hidden #exp-info {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
 }
 
 #exp-snippet-toggle,
@@ -3147,6 +3179,33 @@ body.menu-open .queue-remove {
     margin-top: 0 !important;
   }
 
+  #expanded-player {
+    align-items: center;
+    justify-content: center;
+    --exp-side-panel-w: clamp(320px, 50vw, 700px);
+  }
+
+  #exp-content {
+    transition: max-width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  #exp-main-shell {
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+  }
+
+  #exp-main-left {
+    width: 100%;
+    max-width: 1100px;
+    will-change: width;
+    transition:
+      width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      max-width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
   #expanded-player.desktop-lyrics-open,
   #expanded-player.desktop-queue-open {
     align-items: center;
@@ -3161,27 +3220,27 @@ body.menu-open .queue-remove {
     max-width: 90%;
   }
 
-  #exp-content.desktop-lyrics-open #exp-main-shell,
-  #exp-content.desktop-queue-open #exp-main-shell {
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    gap: 28px;
-  }
-
   #exp-content.desktop-lyrics-open #exp-main-left,
   #exp-content.desktop-queue-open #exp-main-left {
-    width: min(50%, 500px);
+    width: min(36vw, 500px);
+    max-width: 500px;
     align-items: center;
     transform: none;
   }
 
   #exp-content.desktop-lyrics-open #exp-lyrics-wrap,
   #exp-content.desktop-queue-open #exp-lyrics-wrap {
-    display: none !important;
+    height: 0 !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+    overflow: hidden !important;
+    pointer-events: none;
   }
 
-  #exp-content.desktop-lyrics-open #exp-snippet-toggle {
+  #exp-content.desktop-lyrics-open #exp-snippet-toggle,
+  #exp-content.desktop-queue-open #exp-snippet-toggle {
     display: none !important;
   }
 
@@ -3211,28 +3270,68 @@ body.menu-open .queue-remove {
     justify-content: center;
   }
 
-  #exp-content.desktop-lyrics-open #exp-desktop-lyrics-panel {
-    display: flex;
-  }
-
-  #exp-content.desktop-queue-open #exp-desktop-queue-panel {
-    display: flex;
-  }
-
   #exp-desktop-lyrics-panel,
   #exp-desktop-queue-panel {
-    width: min(70%, 700px);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    min-width: 0;
+    width: 0;
+    max-width: 0;
+    height: calc(100dvh - 105px);
     max-height: calc(100dvh - 105px);
+    margin-left: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
     background: color-mix(in srgb, var(--bg) 50%, transparent);
-    border: 1px solid var(--border2);
+    border: 0 solid transparent;
     border-radius: var(--radius-s);
     overflow: hidden;
-    flex-direction: column;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, .35);
+    contain: layout style paint;
+    box-shadow: none;
+    transform: translateX(28px) scale(0.97);
+    will-change: width, opacity, transform;
+    transition:
+      width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      max-width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.24s ease,
+      transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.24s ease,
+      box-shadow 0.3s ease,
+      visibility 0s linear 0.38s;
   }
 
-  #exp-desktop-queue-panel {
-    height: calc(100dvh - 105px);
+  #exp-desktop-lyrics-header,
+  #exp-desktop-lyrics-scroll,
+  #exp-desktop-queue-header,
+  #exp-desktop-queue-list {
+    width: var(--exp-side-panel-w);
+    min-width: var(--exp-side-panel-w);
+    box-sizing: border-box;
+  }
+
+  #exp-content.desktop-lyrics-open #exp-desktop-lyrics-panel,
+  #exp-content.desktop-queue-open #exp-desktop-queue-panel {
+    width: var(--exp-side-panel-w);
+    max-width: var(--exp-side-panel-w);
+    margin-left: 28px;
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    border: 1px solid var(--border2);
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .35);
+    transform: translateX(0) scale(1);
+    transition:
+      width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      max-width 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-left 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.28s ease 0.06s,
+      transform 0.38s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.28s ease,
+      box-shadow 0.32s ease,
+      visibility 0s linear 0s;
   }
 
   #exp-desktop-queue-header {
@@ -4152,6 +4251,7 @@ body.menu-open .queue-remove {
     color: var(--muted);
     font-size: 14px;
     padding: 0 4px;
+    transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   #exp-lyrics-card.open #exp-lyrics-card-chevron {
@@ -4161,14 +4261,19 @@ body.menu-open .queue-remove {
   #exp-lyrics-card-scroll {
     max-height: 0;
     height: 0;
+    opacity: 0;
     overflow: hidden;
     padding: 0;
-    transition: max-height .35s cubic-bezier(0.4, 0, 0.2, 1), height .35s cubic-bezier(0.4, 0, 0.2, 1);
+    transition:
+      max-height 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.35s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.26s ease;
   }
 
   #exp-lyrics-card.open #exp-lyrics-card-scroll {
     height: 62vh;
     max-height: calc(100dvh - 160px);
+    opacity: 1;
     overflow: hidden;
     padding: 0;
     display: flex;
@@ -4628,8 +4733,10 @@ body.menu-open .queue-remove {
 
 #vert-panel-artwork.active {
   display: flex !important;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 10px;
   padding: 20px;
 }
 
@@ -4688,6 +4795,7 @@ body.menu-open .queue-remove {
 }
 
 #vert-panel-artwork.has-canvas .vert-canvas-toggle-btn {
+  position: absolute;
   bottom: 175px;
   right: 18px;
 }
@@ -4696,7 +4804,7 @@ body.menu-open .queue-remove {
   width: 100%;
   max-width: 280px;
   aspect-ratio: 1 / 1;
-  margin: auto;
+  margin: 0;
   position: relative;
   border-radius: 6px;
   overflow: hidden;
@@ -4714,9 +4822,7 @@ body.menu-open .queue-remove {
 }
 
 .vert-canvas-toggle-btn {
-  position: absolute;
-  bottom: 8px;
-  right: 8px;
+  position: static;
   z-index: 20;
   background: none;
   border: none;
@@ -4732,7 +4838,7 @@ body.menu-open .queue-remove {
   transition: opacity 0.2s ease, background 0.15s, color 0.15s, border-color 0.15s;
 }
 
-#vert-artwork-container:hover .vert-canvas-toggle-btn,
+#vert-panel-artwork:hover .vert-canvas-toggle-btn,
 .vert-canvas-toggle-btn:focus-visible {
   opacity: 1;
   pointer-events: auto;

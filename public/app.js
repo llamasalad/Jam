@@ -3765,9 +3765,10 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
     content.append(thumb, info, right);
     div.appendChild(content);
 
-    const isTouchScreen = coarseQuery.matches;
+    const singleTapPlay = coarseQuery.matches || isMobile();
 
-    const playHandler = () => {
+    const playHandler = (e) => {
+        if (e && e.target && e.target.closest('button, input, a, .interactable')) return;
         if (typeof options.onPlay === 'function') {
             options.onPlay();
         } else if (inSuggested) {
@@ -3781,10 +3782,14 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
     };
 
     if (inSuggested) {
-        bindTapActivation(div, playHandler, {
-            onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t)
-        });
-    } else if (!isTouchScreen) {
+        if (!singleTapPlay) {
+            div.ondblclick = playHandler;
+        } else {
+            bindTapActivation(div, playHandler, {
+                onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t)
+            });
+        }
+    } else if (!singleTapPlay) {
         div.onmousedown = (e) => {
             if (e.button !== 0) return;
             isSelecting = true;
@@ -4898,8 +4903,9 @@ async function performDeezerSearch() {
             </div>`;
         }).join('');
 
+        const singleTapDeezer = coarseQuery.matches || isMobile();
         deezerSearchResults.querySelectorAll('.lyrics-picker-item').forEach(el => {
-            el.addEventListener('click', async (e) => {
+            el.addEventListener(singleTapDeezer ? 'click' : 'dblclick', async (e) => {
                 if (e.target.closest('.btn-wishlist-toggle')) return;
                 const dzId = el.dataset.deezerId;
                 const item = items.find(i => String(i.id) === String(dzId));
@@ -5726,47 +5732,113 @@ function syncGaplessNextTrack() {
     }
 }
 
-function adjustMarquee(el) {
+function adjustMarquee(el, forceRestart = false) {
     if (!el) return;
     const inner = el.querySelector('.marquee-inner');
     if (!inner) return;
-    el.classList.remove('marquee-bouncy');
-    el.style.removeProperty('--scroll-amount');
-    el.style.removeProperty('--scroll-duration');
-    const containerWidth = el.clientWidth;
-    const textWidth = inner.offsetWidth;
-    if (textWidth > containerWidth) {
-        const diff = textWidth - containerWidth;
+
+    const containerWidth = Math.floor(el.clientWidth);
+    const textWidth = Math.ceil(inner.scrollWidth || inner.getBoundingClientRect().width || inner.offsetWidth);
+    if (containerWidth <= 0 || textWidth <= 0) return;
+
+    const diff = textWidth - containerWidth;
+    if (diff > 2) {
+        const scrollDist = Math.ceil(diff) + 4;
+        const nextAmount = `${scrollDist}px`;
         const speed = 40;
-        const duration = Math.max(4, diff / speed) + 2;
-        el.style.setProperty('--scroll-amount', `${diff}px`);
-        el.style.setProperty('--scroll-duration', `${duration}s`);
+        const nextDuration = `${Math.max(4, scrollDist / speed) + 2}s`;
+        const alreadyActive = el.classList.contains('marquee-bouncy');
+        if (!forceRestart && alreadyActive && el.style.getPropertyValue('--scroll-amount') === nextAmount) {
+            return;
+        }
+        el.classList.remove('marquee-bouncy');
+        el.style.setProperty('--scroll-amount', nextAmount);
+        el.style.setProperty('--scroll-duration', nextDuration);
+        void inner.offsetWidth;
         el.classList.add('marquee-bouncy');
+    } else {
+        el.classList.remove('marquee-bouncy');
+        el.style.removeProperty('--scroll-amount');
+        el.style.removeProperty('--scroll-duration');
     }
 }
 
-function adjustExpTitleMarquee() {
-    adjustMarquee(expTitle);
+function adjustExpTitleMarquee(forceRestart = false) {
+    adjustMarquee(expTitle, forceRestart);
+}
+
+function adjustAllMarquees() {
+    adjustExpTitleMarquee();
+    adjustMarquee(document.getElementById('player-title'));
+    adjustMarquee(document.getElementById('player-artist'));
+    adjustMarquee(document.getElementById('vert-title'));
+    adjustMarquee(document.getElementById('vert-artist'));
+}
+
+if (typeof ResizeObserver !== 'undefined') {
+    const marqueeTimers = new WeakMap();
+    const marqueeResizeObserver = new ResizeObserver((entries) => {
+        entries.forEach(entry => {
+            const target = entry.target;
+            const prev = marqueeTimers.get(target);
+            if (prev) clearTimeout(prev);
+            marqueeTimers.set(target, setTimeout(() => {
+                marqueeTimers.delete(target);
+                adjustMarquee(target);
+            }, 80));
+        });
+    });
+    [
+        expTitle,
+        document.getElementById('player-title'),
+        document.getElementById('player-artist'),
+        document.getElementById('vert-title'),
+        document.getElementById('vert-artist')
+    ].filter(Boolean).forEach(el => marqueeResizeObserver.observe(el));
+}
+
+const expMainLeftEl = document.getElementById('exp-main-left');
+if (expMainLeftEl) {
+    expMainLeftEl.addEventListener('transitionend', (e) => {
+        if (e.target === expMainLeftEl && (e.propertyName === 'width' || e.propertyName === 'max-width')) {
+            adjustExpTitleMarquee();
+        }
+    });
+}
+
+if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(() => adjustAllMarquees()).catch(() => { });
 }
 
 window.addEventListener('resize', () => {
     updateDesktopPlayerVisibility();
-    if (playerExpanded) {
-        adjustExpTitleMarquee();
-    } else {
-        adjustMarquee(document.getElementById('player-title'));
-        adjustMarquee(document.getElementById('player-artist'));
-        adjustMarquee(document.getElementById('vert-title'));
-        adjustMarquee(document.getElementById('vert-artist'));
-    }
+    adjustAllMarquees();
 });
 
 function updateExpandedNowPlaying(t) {
     if (!t) return;
     if (expTitle) {
-        expTitle.innerHTML = `<span class="marquee-inner">${t.title || 'Unknown'}</span>`;
-        setTimeout(adjustExpTitleMarquee, 50);
-        setTimeout(adjustExpTitleMarquee, 400);
+        expTitle.innerHTML = '';
+        const inner = document.createElement('span');
+        inner.className = 'marquee-inner';
+        inner.textContent = t.title || 'Unknown';
+        expTitle.appendChild(inner);
+        if (t.album && isTrackInLibrary(t)) {
+            expTitle.classList.add('interactable');
+            expTitle.onclick = (e) => {
+                e.stopPropagation();
+                saveScroll();
+                if (typeof closeExpandedPlayer === 'function') closeExpandedPlayer();
+                closeCtxMenu();
+                openAlbumDetail(t.album);
+            };
+        } else {
+            expTitle.classList.remove('interactable');
+            expTitle.onclick = null;
+        }
+        requestAnimationFrame(() => adjustExpTitleMarquee(true));
+        setTimeout(() => adjustExpTitleMarquee(), 150);
+        setTimeout(() => adjustExpTitleMarquee(), 450);
     }
     if (expArtist) renderArtistAlbumSub(expArtist, t, 'expanded-player');
 
@@ -6676,6 +6748,8 @@ function openExpandedPlayer(options = {}) {
         updateExpandedNowPlaying(queue[qIdx]);
         updateAdaptiveBackground();
     }
+    requestAnimationFrame(() => adjustExpTitleMarquee());
+    setTimeout(() => adjustExpTitleMarquee(), 420);
 
     if (!isMobile()) {
         setDesktopExpandedLyricsOpen(revealLyrics);
@@ -6746,6 +6820,7 @@ function setDesktopExpandedLyricsOpen(open) {
         updateSyncedLyricsState(true);
         requestAnimationFrame(() => scrollExpandedPlayerTo(0, 'auto'));
     }
+    setTimeout(() => adjustExpTitleMarquee(), 400);
 }
 
 function setDesktopExpandedQueueOpen(open) {
@@ -6760,6 +6835,7 @@ function setDesktopExpandedQueueOpen(open) {
         renderExpDesktopQueue();
         requestAnimationFrame(() => scrollExpandedPlayerTo(0, 'auto'));
     }
+    setTimeout(() => adjustExpTitleMarquee(), 400);
 }
 
 let swipeStartX = 0, swipeStartY = 0, swipeDeltaY = 0, swipeStartTime = 0, isPanelSwiping = false, swipeTarget = null;
@@ -7133,22 +7209,24 @@ function renderQueue(skipScroll = false) {
 
         content.querySelector('.queue-remove').onclick = e => { e.stopPropagation(); removeFromQueue(i); };
 
-        if (isMobile()) {
-            attachSwipeHandlers(item, content, actionsBg, {
-                left: {
-                    action: () => { item.style.opacity = '0.5'; setTimeout(() => removeFromQueue(i), 200); },
-                    icon: SWIPE_ICONS.trash
-                }
-            });
+        if (isMobile() || coarseQuery.matches) {
+            if (isMobile()) {
+                attachSwipeHandlers(item, content, actionsBg, {
+                    left: {
+                        action: () => { item.style.opacity = '0.5'; setTimeout(() => removeFromQueue(i), 200); },
+                        icon: SWIPE_ICONS.trash
+                    }
+                });
+            }
             bindTapActivation(item, (e) => {
-                if (e && (e.target?.closest('.queue-handle, .queue-remove') || item.style.opacity === '0.5')) return;
+                if (e && (e.target?.closest('.queue-handle, .queue-remove, .interactable') || item.style.opacity === '0.5')) return;
                 qIdx = i; play(queue[qIdx], i); updateActive(); renderQueue();
             }, {
                 onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i })
             });
         } else {
-            item.onclick = (e) => {
-                if (e.target.closest('.queue-handle, .queue-remove') || item.style.opacity === '0.5') return;
+            item.ondblclick = (e) => {
+                if (e.target.closest('.queue-handle, .queue-remove, .interactable') || item.style.opacity === '0.5') return;
                 qIdx = i; play(queue[qIdx], i); updateActive(); renderQueue();
             };
         }
@@ -7322,8 +7400,8 @@ function renderVertQueueInto(listEl, setObserver, getObserver, skipScroll = fals
         item.appendChild(info);
         item.appendChild(removeBtn);
 
-        item.onclick = (e) => {
-            if (e.target.closest('.vert-q-remove, .queue-handle') || item.classList.contains('dragging')) return;
+        const playQueueItem = (e) => {
+            if (e && (e.target?.closest('.vert-q-remove, .queue-handle, .interactable') || item.classList.contains('dragging'))) return;
             qIdx = i;
             play(queue[qIdx], i);
             updateActive();
@@ -7331,6 +7409,14 @@ function renderVertQueueInto(listEl, setObserver, getObserver, skipScroll = fals
             renderVertQueue();
             if (desktopExpandedQueueOpen) renderExpDesktopQueue();
         };
+
+        if (isMobile() || coarseQuery.matches) {
+            bindTapActivation(item, playQueueItem, {
+                onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i })
+            });
+        } else {
+            item.ondblclick = playQueueItem;
+        }
 
         listEl.appendChild(item);
     });

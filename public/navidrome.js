@@ -254,21 +254,52 @@ async function getAlbumTracks(albumId) {
   }));
 }
 
-export async function getRecentlyAdded() {
-  const res = await fetchWithAuth('/getAlbumList2?type=newest&size=50');
-  const data = await res.json();
-  const albums = data['subsonic-response']?.albumList2?.album || [];
-  const albumArray = Array.isArray(albums) ? albums : [albums];
+let _recentlyAddedCache = null;
+let _recentlyAddedCacheTime = 0;
+let _recentlyAddedInFlight = null;
 
-  let allTracks = [];
-  for (const album of albumArray.filter(Boolean)) {
-    if (!album.id) continue;
-    try {
-      const tracks = await getAlbumTracks(album.id);
-      allTracks = allTracks.concat(tracks);
-    } catch (_) { }
+export async function getRecentlyAdded(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && _recentlyAddedCache && (now - _recentlyAddedCacheTime) < 60000) {
+    return _recentlyAddedCache;
   }
-  return allTracks.slice(0, 50);
+  if (!forceRefresh && _recentlyAddedInFlight) {
+    return _recentlyAddedInFlight;
+  }
+
+  _recentlyAddedInFlight = (async () => {
+    const LIMIT = 50;
+    const BATCH_SIZE = 6;
+    const res = await fetchWithAuth('/getAlbumList2?type=newest&size=25');
+    const data = await res.json();
+    const albums = data['subsonic-response']?.albumList2?.album || [];
+    const albumArray = (Array.isArray(albums) ? albums : [albums]).filter(a => a && a.id);
+
+    const allTracks = [];
+    for (let i = 0; i < albumArray.length && allTracks.length < LIMIT; i += BATCH_SIZE) {
+      const batch = albumArray.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map(album => getAlbumTracks(album.id).catch(() => []))
+      );
+      for (const tracks of results) {
+        for (const t of tracks) {
+          allTracks.push(t);
+          if (allTracks.length >= LIMIT) break;
+        }
+        if (allTracks.length >= LIMIT) break;
+      }
+    }
+
+    _recentlyAddedCache = allTracks;
+    _recentlyAddedCacheTime = Date.now();
+    return allTracks;
+  })();
+
+  try {
+    return await _recentlyAddedInFlight;
+  } finally {
+    _recentlyAddedInFlight = null;
+  }
 }
 
 export async function getRandomDiscovery() {
