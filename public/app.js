@@ -1430,7 +1430,7 @@ function renderLibraryCards() {
         return updateNav;
     }
 
-    function populateTrackCarousel(container, list, playContextList, updateNav) {
+    function populateTrackCarousel(container, list, playContextList, updateNav, rowOptions = {}) {
         if (!container) return;
         container.innerHTML = '';
         const frag = document.createDocumentFragment();
@@ -1440,7 +1440,7 @@ function renderLibraryCards() {
             group.className = 'suggested-track-group';
             const slice = sliceList.slice(i, i + 3);
             slice.forEach(t => {
-                group.appendChild(makeRow(t, true, false, { inSuggested: true, playList: playContextList }));
+                group.appendChild(makeRow(t, true, false, { inSuggested: true, playList: playContextList, ...rowOptions }));
             });
             frag.appendChild(group);
         }
@@ -1476,7 +1476,7 @@ function renderLibraryCards() {
             localStorage.setItem('jam_suggested_time', now.toString());
         }
 
-        populateTrackCarousel(suggestedContainer, suggestedTracks, tracks, updateSuggestedNavButtons);
+        populateTrackCarousel(suggestedContainer, suggestedTracks, tracks, updateSuggestedNavButtons, { shuffleOverride: true });
     }
 
     async function renderRecentlyAddedSection() {
@@ -3187,8 +3187,11 @@ function renderList() {
 
             buttonsHtml = `
                 <div class="playlist-detail-buttons">
-                    <button id="playlist-play-btn">
+                    <button id="playlist-play-btn" title="Play">
                         <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-hidden="true" role="img" width="30" height="30" viewBox="0 0 16 16" style="opacity: 1; transform: rotate(0deg);"><path fill="currentColor" d="M2 1v14l12-7z"></path></svg>
+                    </button>
+                    <button id="playlist-shuffle-btn" title="Shuffle">
+                        <svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M10.59 9.17 5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z" /></svg>
                     </button>
                 </div>
             `;
@@ -3247,18 +3250,18 @@ function renderList() {
                 if (playBtn) {
                     playBtn.onclick = () => {
                         if (filtered.length > 0) {
-                            const list = [...filtered];
-                            for (let idx = list.length - 1; idx > 0; idx--) {
-                                const j = Math.floor(Math.random() * (idx + 1));
-                                [list[idx], list[j]] = [list[j], list[idx]];
-                            }
-                            playTrack(list[0], list);
+                            playTrack(filtered[0], filtered, false);
                         }
                     };
                 }
                 const shuffleBtn = headerContainer.querySelector('#playlist-shuffle-btn');
                 if (shuffleBtn) {
-                    shuffleBtn.onclick = playBtn ? playBtn.onclick : null;
+                    shuffleBtn.onclick = () => {
+                        if (filtered.length > 0) {
+                            const first = filtered[Math.floor(Math.random() * filtered.length)];
+                            playTrack(first, filtered, true);
+                        }
+                    };
                 }
                 loadAlbumReleaseDate(title, albumTrack?.artist || '', headerContainer);
             }, 0);
@@ -3772,7 +3775,7 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
         if (typeof options.onPlay === 'function') {
             options.onPlay();
         } else if (inSuggested) {
-            playTrack(t, options.playList || tracks);
+            playTrack(t, options.playList || tracks, typeof options.shuffleOverride === 'boolean' ? options.shuffleOverride : null);
         } else if (inPlaylist && currentPlaylist) {
             const list = currentPlaylist.tracks.map(pt => trackMap.get(pt.trackId) || { id: pt.trackId, title: pt.title, artist: pt.artist, album: pt.album, suffix: pt.suffix || 'flac' }).filter(Boolean);
             playTrack(t, list);
@@ -4423,6 +4426,8 @@ async function openPlaylistDetail(pl, isGoingBack = false) {
     else if (pl.id === 'smart:wishlist') iconSymbol = '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24"><path fill="none" d="M0 0h24v24H0z"/><path fill="currentColor" d="M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z"/></svg>';
     else if (pl.id === 'smart:random') iconSymbol = '<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 512 512"><path d="M0 0h512v512H0z" fill="none"/><path fill="currentColor" fill-rule="evenodd" d="M465.023 135.32L376.68 465.023L46.977 376.68L135.32 46.977zM317.08 316.538c-17.071-4.574-34.618 5.557-39.192 22.627c-4.574 17.07 5.556 34.618 22.627 39.192s34.618-5.556 39.192-22.627s-5.557-34.618-22.627-39.192m-52.798-91.448c-17.07-4.574-34.617 5.557-39.192 22.628c-4.574 17.07 5.557 34.618 22.628 39.192s34.617-5.557 39.192-22.628c4.574-17.07-5.557-34.617-22.628-39.192m-52.797-91.447c-17.071-4.574-34.618 5.556-39.192 22.627s5.557 34.618 22.627 39.192c17.071 4.574 34.618-5.556 39.192-22.627s-5.556-34.618-22.627-39.192"/></svg>';
 
+    const isSmart = pl.id.startsWith('smart:');
+
     if (plCover) {
         if (isSmartMix) {
             const mixId = pl.id.split(':').pop();
@@ -4438,16 +4443,24 @@ async function openPlaylistDetail(pl, isGoingBack = false) {
                 plCover.innerHTML = `<span style="font-size:100px;color:var(--accent);display:flex;align-items:center;justify-content:center;">${iconSymbol}</span>`;
             }
         } else if (pl.image) {
-            plCover.innerHTML = `<img src="${pl.image}" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" style="width:100%;height:100%;object-fit:cover;border-radius:8px;" />` +
+            plCover.innerHTML = `<img crossorigin="anonymous" src="${pl.image}" style="width:100%;height:100%;object-fit:cover;border-radius:8px;" />` +
                 `<span style="display:none;font-size:100px;color:var(--accent);align-items:center;justify-content:center;width:100%;height:100%;">${iconSymbol}</span>`;
-        } else if (pl.id.startsWith('smart:')) {
+            const plImg = plCover.querySelector('img');
+            if (plImg) {
+                plImg.onerror = () => {
+                    plImg.style.display = 'none';
+                    if (plImg.nextElementSibling) plImg.nextElementSibling.style.display = 'flex';
+                    clearDetailAdaptiveBackground();
+                };
+                if (!isSmart) applyDetailAdaptiveBackground(plImg);
+            }
+        } else if (isSmart) {
             plCover.innerHTML = `<span style="font-size:100px;color:var(--accent);display:flex;align-items:center;justify-content:center;">${iconSymbol}</span>`;
         } else {
-            plCover.innerHTML = pl.image ? `<img src="${pl.image}" style="width:100%;height:100%;object-fit:cover;border-radius:8px;" />` : '\u266B';
+            plCover.innerHTML = '\u266B';
         }
     }
 
-    const isSmart = pl.id.startsWith('smart:');
     const showCount = !isSmart || pl.id === 'smart:favorites' || pl.id === 'smart:wishlist';
     const plCountEl = playlistDetail ? playlistDetail.querySelector('#playlist-detail-count') : null;
     if (plCountEl) {
@@ -4458,9 +4471,9 @@ async function openPlaylistDetail(pl, isGoingBack = false) {
     if (plPlayBtnEl) {
         plPlayBtnEl.style.display = hideShuffleAndQueue ? 'none' : '';
     }
-    const plAddQueueBtnEl = document.getElementById('playlist-add-queue-btn');
-    if (plAddQueueBtnEl) {
-        plAddQueueBtnEl.style.display = hideShuffleAndQueue ? 'none' : '';
+    const plDetailShuffleBtnEl = document.getElementById('playlist-detail-shuffle-btn');
+    if (plDetailShuffleBtnEl) {
+        plDetailShuffleBtnEl.style.display = hideShuffleAndQueue ? 'none' : '';
     }
     const plEditBtn = document.getElementById('playlist-edit-btn');
     if (plEditBtn) {
@@ -4800,27 +4813,18 @@ if (plPlayBtn) {
         if (!currentPlaylist || !currentPlaylist.tracks.length) return;
         const list = currentPlaylist.tracks.map(pt => trackMap.get(pt.trackId)).filter(Boolean);
         if (!list.length) return;
-        const shuffled = [...list];
-        for (let idx = shuffled.length - 1; idx > 0; idx--) {
-            const j = Math.floor(Math.random() * (idx + 1));
-            [shuffled[idx], shuffled[j]] = [shuffled[j], shuffled[idx]];
-        }
-        playTrack(shuffled[0], shuffled);
+        playTrack(list[0], list, false);
     };
 }
 
-const plAddQueueBtn = document.getElementById('playlist-add-queue-btn');
-if (plAddQueueBtn) {
-    plAddQueueBtn.onclick = () => {
+const plDetailShuffleBtn = document.getElementById('playlist-detail-shuffle-btn');
+if (plDetailShuffleBtn) {
+    plDetailShuffleBtn.onclick = () => {
         if (!currentPlaylist || !currentPlaylist.tracks.length) return;
-        const list = currentPlaylist.tracks.map(pt => trackMap.get(pt.trackId) || { id: pt.trackId, title: pt.title, artist: pt.artist, album: pt.album, suffix: pt.suffix || 'flac' });
+        const list = currentPlaylist.tracks.map(pt => trackMap.get(pt.trackId)).filter(Boolean);
         if (!list.length) return;
-        const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-        queue.splice(insertAt, 0, ...list);
-        showToast(`Added ${list.length} song(s) to play next`);
-        saveQueueState();
-        renderQueue();
-        schedulePreloadNext();
+        const first = list[Math.floor(Math.random() * list.length)];
+        playTrack(first, list, true);
     };
 }
 
@@ -5096,7 +5100,25 @@ if (editPlConfirm) {
                 if (headerTitle) headerTitle.textContent = updated.name;
                 if (currentDetailView) currentDetailView.name = updated.name;
                 const plCover = playlistDetail ? playlistDetail.querySelector('#playlist-detail-cover') : null;
-                if (plCover) plCover.innerHTML = updated.image ? `<img src="${updated.image}" style="width:100%;height:100%;object-fit:cover;border-radius:8px;" />` : '\u266B';
+                if (plCover) {
+                    if (updated.image) {
+                        plCover.innerHTML = `<img crossorigin="anonymous" src="${updated.image}" style="width:100%;height:100%;object-fit:cover;border-radius:8px;" />`;
+                        const updatedImg = plCover.querySelector('img');
+                        if (updatedImg) {
+                            updatedImg.onerror = () => {
+                                plCover.innerHTML = '\u266B';
+                                clearDetailAdaptiveBackground();
+                            };
+                            if (!String(updated.id || '').startsWith('smart:')) {
+                                clearDetailAdaptiveBackground();
+                                applyDetailAdaptiveBackground(updatedImg);
+                            }
+                        }
+                    } else {
+                        plCover.innerHTML = '\u266B';
+                        clearDetailAdaptiveBackground();
+                    }
+                }
                 renderPlaylists();
                 renderPlaylistDetail(updated);
                 const modal = document.getElementById('modal-edit-playlist');
@@ -5485,9 +5507,15 @@ function setCover(el, url) {
 
 const FALLBACK = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="%2326262e"/><text x="50%25" y="54%25" text-anchor="middle" fill="%237a7a8e" font-size="18">\u266A</text></svg>';
 
-function playTrack(t, list) {
+function playTrack(t, list, shuffleOverride = null) {
     triggerHaptic('IMPACT_LIGHT');
-    if (shuffle) {
+    if (typeof shuffleOverride === 'boolean' && shuffle !== shuffleOverride) {
+        shuffle = shuffleOverride;
+        localStorage.setItem('music_shuffle', shuffle);
+        applyShuffle();
+    }
+    const useShuffle = typeof shuffleOverride === 'boolean' ? shuffleOverride : shuffle;
+    if (useShuffle) {
         let rest = list.filter(x => x.id !== t.id);
         for (let i = rest.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
@@ -5498,6 +5526,7 @@ function playTrack(t, list) {
     } else {
         queue = [...list];
         qIdx = queue.findIndex(x => x.id === t.id);
+        if (qIdx < 0) qIdx = 0;
     }
     play(t);
     document.querySelectorAll('.track.active').forEach(e => e.classList.remove('active'));
@@ -9131,21 +9160,32 @@ function clearDetailAdaptiveBackground() {
     });
 }
 
+function isAdaptiveDetailEligible() {
+    if (!currentDetailView) return false;
+    if (currentDetailView.type === 'artist' || currentDetailView.type === 'album') return true;
+    if (currentDetailView.type === 'playlist') {
+        const plId = String(currentDetailView.id || currentPlaylist?.id || '');
+        return !!plId && !plId.startsWith('smart:');
+    }
+    return false;
+}
+
 function applyDetailAdaptiveBackground(imgEl) {
-    if (!currentDetailView || (currentDetailView.type !== 'artist' && currentDetailView.type !== 'album')) {
+    if (!isAdaptiveDetailEligible()) {
         clearDetailAdaptiveBackground();
         return;
     }
     if (!imgEl) return;
     const apply = () => {
-        if (!currentDetailView || (currentDetailView.type !== 'artist' && currentDetailView.type !== 'album')) return;
+        if (!isAdaptiveDetailEligible()) return;
         if (!imgEl.isConnected) return;
         try {
             const color = getDominantColor(imgEl);
             const detailEl = imgEl.closest('#playlist-detail');
             if (detailEl) {
                 detailEl.style.setProperty('--detail-adaptive-color', color);
-                detailEl.style.background = `linear-gradient(${color} 0%, var(--bg) 50%)`;
+                const fadeStop = currentDetailView?.type === 'playlist' ? '400px' : '50%';
+                detailEl.style.background = `linear-gradient(${color} 0%, var(--bg) ${fadeStop})`;
                 detailEl.classList.add('adaptive-detail');
             }
         } catch (e) { }

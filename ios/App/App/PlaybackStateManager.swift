@@ -370,7 +370,7 @@ final class PlaybackStateManager {
 
     // MARK: - Playback Initiation
 
-    func playTrack(id: String, queueIds: [String], shuffled: Bool = false) {
+    func playTrack(id: String, queueIds: [String], shuffled: Bool = false, explicitShuffle: Bool? = nil) {
         let store = LibraryStore.shared
         var lookup: [String: JamTrack] = Dictionary(store.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (_, list) in store.playlistTracks {
@@ -383,18 +383,23 @@ final class PlaybackStateManager {
         guard let target = lookup[id] ?? resolvedList.first else { return }
         let baseList = resolvedList.isEmpty ? [target] : resolvedList
 
-        startPlayback(target: target, list: baseList, forceShuffle: shuffled)
+        startPlayback(target: target, list: baseList, forceShuffle: shuffled, explicitShuffle: explicitShuffle)
     }
 
-    func playPreviewTracks(_ tracks: [JamTrack], startingAt id: String) {
+    func playPreviewTracks(_ tracks: [JamTrack], startingAt id: String, explicitShuffle: Bool? = nil) {
         guard let target = tracks.first(where: { $0.id == id }) ?? tracks.first else { return }
-        startPlayback(target: target, list: tracks, forceShuffle: false)
+        startPlayback(target: target, list: tracks, forceShuffle: false, explicitShuffle: explicitShuffle)
     }
 
-    private func startPlayback(target: JamTrack, list: [JamTrack], forceShuffle: Bool) {
+    private func startPlayback(target: JamTrack, list: [JamTrack], forceShuffle: Bool, explicitShuffle: Bool? = nil) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        if forceShuffle || shuffle {
+        if let explicitShuffle, shuffle != explicitShuffle {
+            shuffle = explicitShuffle
+        }
+        let shouldShuffle = explicitShuffle ?? (forceShuffle || shuffle)
+
+        if shouldShuffle {
             var rest = list.filter { $0.id != target.id }
             rest.shuffle()
             nativeQueue = [target] + rest

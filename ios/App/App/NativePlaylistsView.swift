@@ -257,6 +257,14 @@ struct NativePlaylistDetailView: View {
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var isUploadingImage = false
     @State private var isReordering = false
+    @State private var dominantColor: Color? = nil
+
+    private var topSafeAreaInset: CGFloat {
+        (UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first?.windows.first { $0.isKeyWindow }?
+            .safeAreaInsets.top) ?? 54
+    }
 
     private var isWishlist: Bool {
         playlist.id == "smart:wishlist"
@@ -321,8 +329,11 @@ struct NativePlaylistDetailView: View {
             tracksSection
         }
         .listStyle(.plain)
+        .contentMargins(.top, livePlaylist.isSmart ? nil : (0 as CGFloat?), for: .scrollContent)
+        .ignoresSafeArea(edges: livePlaylist.isSmart ? Edge.Set() : .top)
         .environment(\.editMode, .constant(isReordering ? .active : .inactive))
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(livePlaylist.isSmart ? Visibility.automatic : Visibility.hidden, for: .navigationBar)
         .toolbar {
             if !livePlaylist.isSmart {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -374,6 +385,7 @@ struct NativePlaylistDetailView: View {
             _ = await store.loadTracks(for: playlist, force: true)
         }
         .task(id: playlist.id) {
+            dominantColor = nil
             _ = await store.loadTracks(for: playlist)
         }
         .alert("Rename Playlist", isPresented: $showRenameAlert) {
@@ -407,6 +419,11 @@ struct NativePlaylistDetailView: View {
                 defer { isUploadingImage = false }
                 if let data = try? await newItem.loadTransferable(type: Data.self),
                    let image = UIImage(data: data) {
+                    if let extracted = JamImageCache.extractDominantColor(from: image) {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            dominantColor = extracted
+                        }
+                    }
                     _ = await store.uploadPlaylistImage(playlistId: livePlaylist.id, image: image)
                 }
             }
@@ -500,7 +517,7 @@ struct NativePlaylistDetailView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
-                .padding(.top, 12)
+                .padding(.top, livePlaylist.isSmart ? 12 : topSafeAreaInset + 52)
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -562,6 +579,19 @@ struct NativePlaylistDetailView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 12)
         }
+        .frame(maxWidth: .infinity)
+        .background {
+            if !livePlaylist.isSmart {
+                LinearGradient(
+                    colors: [
+                        dominantColor ?? Color(.systemBackground),
+                        Color(.systemBackground)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+        }
     }
 
     @ViewBuilder
@@ -577,7 +607,16 @@ struct NativePlaylistDetailView: View {
                         .foregroundStyle(playback.themeAccentColor)
                 )
         } else {
-            CachedArtworkView(url: store.playlistImageURL(for: livePlaylist)) {
+            CachedArtworkView(
+                url: store.playlistImageURL(for: livePlaylist),
+                onImageLoaded: { img in
+                    if let extracted = JamImageCache.extractDominantColor(from: img) {
+                        withAnimation(.easeInOut(duration: 0.35)) {
+                            dominantColor = extracted
+                        }
+                    }
+                }
+            ) {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color(.secondarySystemFill))
                     .overlay(
@@ -610,9 +649,9 @@ struct NativePlaylistDetailView: View {
         guard let first = shuffled ? list.randomElement() : list.first else { return }
         if first.isPreview {
             let ordered = shuffled ? list.shuffled() : list
-            playback.playPreviewTracks(ordered, startingAt: ordered[0].id)
+            playback.playPreviewTracks(ordered, startingAt: ordered[0].id, explicitShuffle: shuffled)
         } else {
-            playback.playTrack(id: first.id, queueIds: list.map(\.id), shuffled: shuffled)
+            playback.playTrack(id: first.id, queueIds: list.map(\.id), shuffled: shuffled, explicitShuffle: shuffled)
         }
     }
 }

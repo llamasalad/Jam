@@ -349,8 +349,8 @@ body {
 #new-playlist-btn,
 #playlist-edit-btn,
 #playlist-shuffle-btn,
+#playlist-detail-shuffle-btn,
 #playlist-search-btn,
-#playlist-add-queue-btn,
 #playlist-play-btn,
 #library-back {
   background: none;
@@ -1133,7 +1133,7 @@ body.is-playing .music-bars span {
 }
 
 .playlist-detail-buttons #playlist-play-btn,
-.playlist-detail-buttons #playlist-add-queue-btn,
+.playlist-detail-buttons #playlist-detail-shuffle-btn,
 .playlist-detail-buttons #playlist-edit-btn,
 .playlist-detail-buttons #playlist-search-btn,
 .playlist-detail-buttons #playlist-shuffle-btn {
@@ -1190,7 +1190,7 @@ body.is-playing .music-bars span {
 }
 
 #playlist-play-btn,
-#playlist-add-queue-btn,
+#playlist-detail-shuffle-btn,
 #playlist-edit-btn,
 #playlist-search-btn,
 #playlist-shuffle-btn {
@@ -1202,7 +1202,7 @@ body.is-playing .music-bars span {
   gap: 6px;
 }
 
-#playlist-add-queue-btn,
+#playlist-detail-shuffle-btn,
 #playlist-search-btn,
 #playlist-edit-btn {
   margin-left: 0;
@@ -3047,7 +3047,7 @@ body.menu-open .queue-remove {
   #sort-btn:hover,
   #new-playlist-btn:hover,
   #playlist-play-btn:hover,
-  #playlist-add-queue-btn:hover,
+  #playlist-detail-shuffle-btn:hover,
   #queue-btn:hover,
   #lyrics-btn:hover,
   #library-back:hover {
@@ -4822,7 +4822,9 @@ body.menu-open .queue-remove {
 }
 
 .vert-canvas-toggle-btn {
-  position: static;
+  position: absolute;
+  bottom: 20px;
+  right: 18px;
   z-index: 20;
   background: none;
   border: none;

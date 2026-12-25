@@ -232,7 +232,7 @@ struct NativeAlbumDetailView: View {
 
     private func playAll(shuffled: Bool) {
         guard let first = shuffled ? tracks.randomElement() : tracks.first else { return }
-        playback.playTrack(id: first.id, queueIds: tracks.map(\.id), shuffled: shuffled)
+        playback.playTrack(id: first.id, queueIds: tracks.map(\.id), shuffled: shuffled, explicitShuffle: shuffled)
     }
 }
 
