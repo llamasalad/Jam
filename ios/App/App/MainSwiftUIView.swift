@@ -66,7 +66,7 @@ struct MainSwiftUIView: View {
 
     private var mainAppView: some View {
         TabView(selection: tabSelectionBinding) {
-            Tab("Home", systemImage: "house", value: JamMainTab.home) {
+            Tab(value: JamMainTab.home) {
                 NavigationStack(path: $homeNavPath) {
                     NativeHomeView(
                         onNavigate: { route in
@@ -83,9 +83,11 @@ struct MainSwiftUIView: View {
                     }
                 }
                 .tint(.primary)
+            } label: {
+                Image(systemName: "house")
             }
 
-            Tab("Library", systemImage: "square.stack", value: JamMainTab.library) {
+            Tab(value: JamMainTab.library) {
                 NavigationStack(path: $libraryNavPath) {
                     NativeLibraryView(
                         onNavigate: { route in
@@ -102,9 +104,11 @@ struct MainSwiftUIView: View {
                     }
                 }
                 .tint(.primary)
+            } label: {
+                Image(systemName: "square.stack")
             }
 
-            Tab("Playlists", systemImage: "music.note.list", value: JamMainTab.playlists) {
+            Tab(value: JamMainTab.playlists) {
                 NavigationStack(path: $playlistsNavPath) {
                     NativePlaylistsView(
                         onSelectPlaylist: { playlist in
@@ -122,9 +126,11 @@ struct MainSwiftUIView: View {
                     }
                 }
                 .tint(.primary)
+            } label: {
+                Image(systemName: "music.note.list")
             }
 
-            Tab("Search", systemImage: "magnifyingglass", value: JamMainTab.search) {
+            Tab(value: JamMainTab.search) {
                 NavigationStack(path: $searchNavPath) {
                     NativeSearchView(
                         query: searchQuery,
@@ -147,6 +153,8 @@ struct MainSwiftUIView: View {
                     }
                 }
                 .tint(.primary)
+            } label: {
+                Image(systemName: "magnifyingglass")
             }
         }
         .tint(state.themeAccentColor)
