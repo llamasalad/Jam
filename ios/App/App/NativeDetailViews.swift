@@ -223,6 +223,9 @@ struct NativeAlbumDetailView: View {
                         onGoToArtist: {
                             onNavigate(.artist(JamArtistRoute(name: track.artist)))
                         },
+                        onSelectArtist: { artistName in
+                            onNavigate(.artist(JamArtistRoute(name: artistName)))
+                        },
                         onGoToAlbum: {}
                     )
                 }
@@ -443,8 +446,9 @@ struct NativeArtistDetailView: View {
                         isPlaying: playback.isPlaying,
                         showArtwork: true,
                         showArtist: false,
-                        showGoToArtist: false,
+                        showGoToArtist: true,
                         showGoToAlbum: true,
+                        excludedArtistName: route.name,
                         onTap: {
                             playback.playTrack(id: track.id, queueIds: allTracks.map(\.id), shuffled: false)
                         },
@@ -455,6 +459,9 @@ struct NativeArtistDetailView: View {
                             _ = Task { await store.toggleStar(for: track, in: "") }
                         },
                         onGoToArtist: {},
+                        onSelectArtist: { artistName in
+                            onNavigate(.artist(JamArtistRoute(name: artistName)))
+                        },
                         onGoToAlbum: {
                             onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
                         }
@@ -482,6 +489,7 @@ struct NativeArtistDetailView: View {
                     showArtist: true,
                     showGoToArtist: true,
                     showGoToAlbum: true,
+                    excludedArtistName: route.name,
                     onTap: {
                         playback.playTrack(id: track.id, queueIds: allTracks.map(\.id), shuffled: false)
                     },
@@ -493,6 +501,9 @@ struct NativeArtistDetailView: View {
                     },
                     onGoToArtist: {
                         onNavigate(.artist(JamArtistRoute(name: track.artist)))
+                    },
+                    onSelectArtist: { artistName in
+                        onNavigate(.artist(JamArtistRoute(name: artistName)))
                     },
                     onGoToAlbum: {
                         onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))

@@ -233,13 +233,13 @@ struct NativeHomeView: View {
                                     )
                                 }
                             }
-                            if !item.artist.isEmpty {
-                                Button {
-                                    onNavigate(.artist(JamArtistRoute(name: item.artist)))
-                                } label: {
-                                    Label("Go to Artist", systemImage: "person.wave.2")
+                            GoToArtistMenuView(
+                                title: item.title,
+                                artist: item.artist,
+                                onSelectArtist: { artistName in
+                                    onNavigate(.artist(JamArtistRoute(name: artistName)))
                                 }
-                            }
+                            )
                             if !item.album.isEmpty {
                                 Button {
                                     onNavigate(.album(JamAlbumRoute(name: item.album, artist: item.artist)))
@@ -357,13 +357,13 @@ struct NativeHomeView: View {
                                 systemImage: track.starred ? "star.slash" : "star"
                             )
                         }
-                        if !track.artist.isEmpty {
-                            Button {
-                                onNavigate(.artist(JamArtistRoute(name: track.artist)))
-                            } label: {
-                                Label("Go to Artist", systemImage: "person.wave.2")
+                        GoToArtistMenuView(
+                            title: track.title,
+                            artist: track.artist,
+                            onSelectArtist: { artistName in
+                                onNavigate(.artist(JamArtistRoute(name: artistName)))
                             }
-                        }
+                        )
                         if !track.album.isEmpty {
                             Button {
                                 onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
@@ -581,6 +581,9 @@ struct NativeLibraryView: View {
                         },
                         onGoToArtist: {
                             onNavigate(.artist(JamArtistRoute(name: track.artist)))
+                        },
+                        onSelectArtist: { artistName in
+                            onNavigate(.artist(JamArtistRoute(name: artistName)))
                         },
                         onGoToAlbum: {
                             onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))

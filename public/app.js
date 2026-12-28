@@ -3761,7 +3761,7 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
         menuBtn.className = 'track-menu-btn';
         menuBtn.textContent = '\u22EF';
         menuBtn.title = 'Options';
-        menuBtn.onclick = e => { e.stopPropagation(); openCtxMenu(e, t) };
+        menuBtn.onclick = e => { e.stopPropagation(); openCtxMenu(e, t, { rowEl: div }); };
         right.appendChild(menuBtn);
     }
 
@@ -3789,7 +3789,7 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
             div.ondblclick = playHandler;
         } else {
             bindTapActivation(div, playHandler, {
-                onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t)
+                onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t, { rowEl: div })
             });
         }
     } else if (!singleTapPlay) {
@@ -3804,7 +3804,7 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
         div.ondblclick = playHandler;
     } else {
         bindTapActivation(div, playHandler, {
-            onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t)
+            onLongPress: e => openCtxMenu({ clientX: e.clientX, clientY: e.clientY, stopPropagation() { } }, t, { rowEl: div })
         });
 
         let rowHandlers = {};
@@ -3845,11 +3845,126 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
     return div;
 }
 
+let _ctxArtistSubmenuCloseTimer = null;
+
+function closeCtxArtistSubmenu() {
+    if (_ctxArtistSubmenuCloseTimer) {
+        clearTimeout(_ctxArtistSubmenuCloseTimer);
+        _ctxArtistSubmenuCloseTimer = null;
+    }
+    const sub = document.getElementById('ctx-artist-submenu');
+    if (sub) sub.classList.remove('open');
+    const goArtist = document.getElementById('ctx-go-artist');
+    if (goArtist) goArtist.classList.remove('ctx-submenu-open');
+}
+
+function getKnownLibraryArtists() {
+    const map = new Map();
+    for (const tr of tracks) {
+        const a = (tr.artist || '').trim();
+        if (!a) continue;
+        const key = a.toLowerCase();
+        if (!map.has(key)) map.set(key, a);
+    }
+    return Array.from(map.values()).sort((a, b) => b.length - a.length);
+}
+
+function getTrackArtists(t, excludedArtist = '') {
+    if (!t) return [];
+    const result = [];
+    const seen = new Set();
+    const excludedKey = (excludedArtist || '').trim().toLowerCase();
+
+    const addArtist = (raw) => {
+        const clean = (raw || '').trim().replace(/^[\s,;&]+|[\s,;&]+$/g, '');
+        if (!clean) return;
+        const key = clean.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        result.push(clean);
+    };
+
+    const primary = (t.artist || '').trim();
+    const title = (t.title || '').trim();
+    const knownArtists = getKnownLibraryArtists();
+
+    if (primary) {
+        addArtist(primary);
+    }
+
+    // Match any additional known library artists inside compound primary artist strings (e.g. "Future & Metro Boomin")
+    if (primary && /[,&/]|\band\b|\bfeat\.?\b|\bft\.?\b|\bx\b/i.test(primary)) {
+        for (const known of knownArtists) {
+            if (known.length < 2 || known.toLowerCase() === primary.toLowerCase()) continue;
+            const escaped = known.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+            const rx = new RegExp('(?<!\\w)' + escaped + '(?!\\w)', 'i');
+            if (rx.test(primary)) addArtist(known);
+        }
+    }
+
+    // Extract explicit featured clauses from title: (feat. ...), [ft. ...], (with ...), or trailing "feat. ..."
+    const featClauses = [];
+    const bracketFeatRx = /[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s+([^\)\]]+)[\)\]]/gi;
+    let m;
+    while ((m = bracketFeatRx.exec(title)) !== null) {
+        if (m[1]) featClauses.push(m[1].trim());
+    }
+    if (!featClauses.length) {
+        const trailingFeatRx = /(?:^|[\s\-–—])(?:feat\.?|ft\.?|featuring)\s+(.+)$/i;
+        const tm = title.match(trailingFeatRx);
+        if (tm && tm[1]) {
+            featClauses.push(tm[1].replace(/[\(\[].*$/, '').trim());
+        }
+    }
+
+    for (const clause of featClauses) {
+        let remaining = clause;
+        // First extract known library artists (longest-first so names like "Tyler, The Creator" stay intact)
+        for (const known of knownArtists) {
+            if (known.length < 2) continue;
+            const escaped = known.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+            const rx = new RegExp('(?<!\\w)' + escaped + '(?!\\w)', 'gi');
+            if (rx.test(remaining)) {
+                addArtist(known);
+                remaining = remaining.replace(rx, ',');
+            }
+        }
+        // Then split any remaining featured artist names not yet primary in library
+        remaining
+            .split(/\s*(?:,|&|;|\band\b|\bx\b|\bfeat\.?\b|\bft\.?\b|\bwith\b)\s*/i)
+            .map(s => s.trim())
+            .filter(Boolean)
+            .forEach(addArtist);
+    }
+
+    // Also match any known library artist credited in the song title (matching "Featured on" behavior)
+    if (title) {
+        const titleLower = title.toLowerCase();
+        for (const known of knownArtists) {
+            if (known.length < 2) continue;
+            const kl = known.toLowerCase();
+            if (seen.has(kl)) continue;
+            if (kl === 'future' && titleLower.includes('future nostalgia')) continue;
+            const escaped = known.replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+            const rx = new RegExp('(?<!\\w)' + escaped + '(?!\\w)', 'i');
+            if (rx.test(title)) {
+                addArtist(known);
+            }
+        }
+    }
+
+    if (!excludedKey) return result;
+    return result.filter(name => name.toLowerCase() !== excludedKey);
+}
+
 function closeCtxMenu() {
+    closeCtxArtistSubmenu();
     if (ctxMenu) ctxMenu.classList.remove('open');
     document.body.classList.remove('menu-open');
     if (menuBackdrop) menuBackdrop.style.display = 'none';
-    document.querySelectorAll('.track.long-press').forEach(t => t.classList.remove('long-press'));
+    document.querySelectorAll('.track.long-press, .ctx-active').forEach(el => {
+        el.classList.remove('long-press', 'ctx-active');
+    });
     ctxTrack = null;
     ctxPlaylist = null;
     const quickMenu = document.getElementById('quick-playlist-menu');
@@ -3927,11 +4042,11 @@ async function openQuickPlaylistMenu(trackRow, track) {
 }
 
 document.addEventListener('click', e => {
-    if (!e.target.closest('#ctx-menu') && !e.target.closest('#quick-playlist-menu')) closeCtxMenu();
+    if (!e.target.closest('#ctx-menu') && !e.target.closest('#ctx-artist-submenu') && !e.target.closest('#quick-playlist-menu')) closeCtxMenu();
 });
 
 document.addEventListener('touchstart', e => {
-    if (!e.target.closest('#ctx-menu') && !e.target.closest('.track-menu-btn') && !e.target.closest('#quick-playlist-menu')) closeCtxMenu();
+    if (!e.target.closest('#ctx-menu') && !e.target.closest('#ctx-artist-submenu') && !e.target.closest('.track-menu-btn') && !e.target.closest('#quick-playlist-menu')) closeCtxMenu();
 }, { passive: true });
 
 let ctxPlaylist = null;
@@ -3942,7 +4057,10 @@ function openPlaylistCtxMenu(e, pl) {
     if (menuBackdrop) menuBackdrop.style.display = 'block';
 
     const trackNameLabel = document.getElementById('ctx-track-name');
-    if (trackNameLabel) trackNameLabel.textContent = pl.name || 'Playlist';
+    if (trackNameLabel) {
+        trackNameLabel.textContent = pl.name || 'Playlist';
+        trackNameLabel.style.display = '';
+    }
 
     const trackItems = ['ctx-add-queue', 'ctx-go-artist', 'ctx-go-album', 'ctx-remove-sep', 'ctx-remove-from-playlist', 'ctx-remove-from-queue', 'ctx-edit-metadata', 'ctx-new-playlist', 'ctx-favorite', 'ctx-unfavorite', 'ctx-wishlist', 'ctx-remove-wishlist'];
     trackItems.forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
@@ -4005,8 +4123,17 @@ function openCtxMenu(e, t, ctxOptions = {}) {
     const isFromQueue = typeof ctxOptions.queueIndex === 'number' && ctxOptions.queueIndex >= 0;
     document.body.classList.add('menu-open');
     if (menuBackdrop) menuBackdrop.style.display = 'block';
-    const row = document.querySelector(`.track[data-id="${t.id}"]`);
-    if (row && !isFromQueue) row.classList.add('long-press');
+
+    document.querySelectorAll('.track.long-press, .ctx-active').forEach(el => {
+        el.classList.remove('long-press', 'ctx-active');
+    });
+    const row = ctxOptions.rowEl
+        || (e?.target?.closest ? e.target.closest('.queue-item, .vert-queue-item, .track, .suggested-card') : null)
+        || (!isFromQueue ? document.querySelector(`.track[data-id="${t.id}"]`) : null);
+    if (row) {
+        row.classList.add('ctx-active');
+        if (!isFromQueue && row.classList.contains('track')) row.classList.add('long-press');
+    }
 
     const ctxWishlist = document.getElementById('ctx-wishlist');
     const ctxRemoveWishlist = document.getElementById('ctx-remove-wishlist');
@@ -4114,7 +4241,14 @@ function openCtxMenu(e, t, ctxOptions = {}) {
     if (!targetTracks.length || !targetTracks.some(st => st.id === t.id)) targetTracks = [t];
 
     const trackNameLabel = document.getElementById('ctx-track-name');
-    if (trackNameLabel) trackNameLabel.textContent = targetTracks.length > 1 ? `${targetTracks.length} tracks selected` : (t.title || 'Track');
+    if (trackNameLabel) {
+        if (targetTracks.length > 1) {
+            trackNameLabel.textContent = `${targetTracks.length} tracks selected`;
+            trackNameLabel.style.display = '';
+        } else {
+            trackNameLabel.style.display = 'none';
+        }
+    }
 
     const ctxPlayNext = document.getElementById('ctx-play-next');
     if (ctxPlayNext) {
@@ -4195,21 +4329,99 @@ function openCtxMenu(e, t, ctxOptions = {}) {
     }
 
     const ctxGoArtist = document.getElementById('ctx-go-artist');
+    const ctxArtistSubmenu = document.getElementById('ctx-artist-submenu');
     const ctxGoAlbum = document.getElementById('ctx-go-album');
     const inAlbumDetail = currentDetailView && currentDetailView.type === 'album';
     const inArtistDetail = currentDetailView && currentDetailView.type === 'artist';
 
+    closeCtxArtistSubmenu();
+
     if (ctxGoArtist) {
-        const showArtist = (isMobile() || isFromQueue) && !isUnowned && targetTracks.length === 1 && !inArtistDetail && !!t.artist;
+        const trackArtists = (!isUnowned && targetTracks.length === 1)
+            ? getTrackArtists(t, inArtistDetail ? currentDetailView.name : '')
+            : [];
+        const showArtist = trackArtists.length > 0;
+        const hasMultipleArtists = trackArtists.length > 1;
+
         ctxGoArtist.style.display = showArtist ? 'flex' : 'none';
-        if (showArtist) {
-            ctxGoArtist.onclick = () => {
-                closeCtxMenu();
-                if (isFromQueue) {
-                    if (typeof closeQueuePanel === 'function') closeQueuePanel();
-                    if (typeof closeExpandedPlayer === 'function') closeExpandedPlayer();
+        ctxGoArtist.classList.toggle('ctx-has-submenu', hasMultipleArtists);
+        ctxGoArtist.onmouseenter = null;
+        ctxGoArtist.onmouseleave = null;
+        ctxGoArtist.onclick = null;
+
+        const navigateToArtist = (artistName) => {
+            closeCtxMenu();
+            if (isFromQueue) {
+                if (typeof closeQueuePanel === 'function') closeQueuePanel();
+                if (typeof closeExpandedPlayer === 'function') closeExpandedPlayer();
+            }
+            openArtistDetail(artistName);
+        };
+
+        if (showArtist && !hasMultipleArtists) {
+            ctxGoArtist.onclick = () => navigateToArtist(trackArtists[0]);
+        } else if (showArtist && hasMultipleArtists && ctxArtistSubmenu) {
+            ctxArtistSubmenu.innerHTML = '';
+            trackArtists.forEach(artistName => {
+                const subItem = document.createElement('div');
+                subItem.className = 'ctx-item';
+                subItem.textContent = artistName;
+                subItem.onclick = (ev) => {
+                    ev.stopPropagation();
+                    navigateToArtist(artistName);
+                };
+                ctxArtistSubmenu.appendChild(subItem);
+            });
+
+            const openSubmenu = () => {
+                if (_ctxArtistSubmenuCloseTimer) {
+                    clearTimeout(_ctxArtistSubmenuCloseTimer);
+                    _ctxArtistSubmenuCloseTimer = null;
                 }
-                openArtistDetail(t.artist);
+                const rect = ctxGoArtist.getBoundingClientRect();
+                ctxArtistSubmenu.classList.add('open');
+                ctxGoArtist.classList.add('ctx-submenu-open');
+                const subRect = ctxArtistSubmenu.getBoundingClientRect();
+                const subW = subRect.width || 180;
+                const subH = subRect.height || 100;
+                let left = rect.right + 4;
+                if (left + subW > window.innerWidth - 10) {
+                    left = Math.max(10, rect.left - subW - 4);
+                }
+                const top = Math.max(10, Math.min(rect.top - 6, window.innerHeight - subH - 10));
+                ctxArtistSubmenu.style.left = `${left}px`;
+                ctxArtistSubmenu.style.top = `${top}px`;
+            };
+
+            const scheduleCloseSubmenu = () => {
+                if (_ctxArtistSubmenuCloseTimer) clearTimeout(_ctxArtistSubmenuCloseTimer);
+                _ctxArtistSubmenuCloseTimer = setTimeout(() => {
+                    closeCtxArtistSubmenu();
+                }, 140);
+            };
+
+            ctxGoArtist.onmouseenter = () => {
+                if (!coarseQuery.matches) openSubmenu();
+            };
+            ctxGoArtist.onmouseleave = () => {
+                if (!coarseQuery.matches) scheduleCloseSubmenu();
+            };
+            ctxArtistSubmenu.onmouseenter = () => {
+                if (_ctxArtistSubmenuCloseTimer) {
+                    clearTimeout(_ctxArtistSubmenuCloseTimer);
+                    _ctxArtistSubmenuCloseTimer = null;
+                }
+            };
+            ctxArtistSubmenu.onmouseleave = () => {
+                if (!coarseQuery.matches) scheduleCloseSubmenu();
+            };
+            ctxGoArtist.onclick = (ev) => {
+                ev.stopPropagation();
+                if (ctxArtistSubmenu.classList.contains('open')) {
+                    closeCtxArtistSubmenu();
+                } else {
+                    openSubmenu();
+                }
             };
         }
     }
@@ -7251,7 +7463,7 @@ function renderQueue(skipScroll = false) {
                 if (e && (e.target?.closest('.queue-handle, .queue-remove, .interactable') || item.style.opacity === '0.5')) return;
                 qIdx = i; play(queue[qIdx], i); updateActive(); renderQueue();
             }, {
-                onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i })
+                onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i, rowEl: item })
             });
         } else {
             item.ondblclick = (e) => {
@@ -7441,7 +7653,7 @@ function renderVertQueueInto(listEl, setObserver, getObserver, skipScroll = fals
 
         if (isMobile() || coarseQuery.matches) {
             bindTapActivation(item, playQueueItem, {
-                onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i })
+                onLongPress: (ev) => openCtxMenu({ clientX: ev.clientX, clientY: ev.clientY, stopPropagation() { } }, t, { queueIndex: i, rowEl: item })
             });
         } else {
             item.ondblclick = playQueueItem;
@@ -9465,15 +9677,15 @@ document.addEventListener('contextmenu', (e) => {
     if (queueRow) {
         const idx = typeof queueRow._queueIdx === 'number' ? queueRow._queueIdx : parseInt(queueRow.dataset.idx, 10);
         const trackData = queueRow._trackData || (!isNaN(idx) ? queue[idx] : null);
-        if (trackData) openCtxMenu(e, trackData, { queueIndex: isNaN(idx) ? undefined : idx });
+        if (trackData) openCtxMenu(e, trackData, { queueIndex: isNaN(idx) ? undefined : idx, rowEl: queueRow });
     } else if (trackRow) {
         const trackId = trackRow.dataset.id;
         const trackData = trackRow._trackData || trackMap.get(trackId);
-        if (trackData) openCtxMenu(e, trackData);
+        if (trackData) openCtxMenu(e, trackData, { rowEl: trackRow });
     } else if (suggestedCard) {
         const trackId = suggestedCard.dataset.id;
         const trackData = trackMap.get(trackId);
-        if (trackData) openCtxMenu(e, trackData);
+        if (trackData) openCtxMenu(e, trackData, { rowEl: suggestedCard });
     } else if (playlistCard) {
         const plId = playlistCard.dataset.id;
         const plData = playlists.find(x => x.id === plId);

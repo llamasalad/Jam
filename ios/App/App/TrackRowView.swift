@@ -15,10 +15,12 @@ struct TrackRowView: View {
     var removeActionLabel: String = "Remove from Playlist"
     var showInLibraryBadge: Bool = false
     var currentPlaylistId: String? = nil
+    var excludedArtistName: String? = nil
     let onTap: () -> Void
     let onAddToQueue: () -> Void
     let onToggleStar: () -> Void
     let onGoToArtist: () -> Void
+    var onSelectArtist: ((String) -> Void)? = nil
     let onGoToAlbum: () -> Void
     var onRemove: (() -> Void)? = nil
 
@@ -117,10 +119,19 @@ struct TrackRowView: View {
                         systemImage: track.starred ? "star.slash" : "star"
                     )
                 }
-                if showGoToArtist && !track.artist.isEmpty {
-                    Button(action: onGoToArtist) {
-                        Label("Go to Artist", systemImage: "person.wave.2")
-                    }
+                if showGoToArtist {
+                    GoToArtistMenuView(
+                        title: track.title,
+                        artist: track.artist,
+                        excludingArtist: excludedArtistName,
+                        onSelectArtist: { artistName in
+                            if let onSelectArtist {
+                                onSelectArtist(artistName)
+                            } else {
+                                onGoToArtist()
+                            }
+                        }
+                    )
                 }
                 if showGoToAlbum && !track.album.isEmpty {
                     Button(action: onGoToAlbum) {
@@ -168,6 +179,38 @@ struct InLibraryBadgeView: View {
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
             .background(playback.themeAccentColor.opacity(0.16), in: Capsule())
+    }
+}
+
+struct GoToArtistMenuView: View {
+    let title: String
+    let artist: String
+    var excludingArtist: String? = nil
+    let onSelectArtist: (String) -> Void
+
+    private var artists: [String] {
+        LibraryStore.shared.artistsForTrack(title: title, artist: artist, excluding: excludingArtist)
+    }
+
+    @ViewBuilder
+    var body: some View {
+        if artists.count > 1 {
+            Menu {
+                ForEach(artists, id: \.self) { name in
+                    Button(name) {
+                        onSelectArtist(name)
+                    }
+                }
+            } label: {
+                Label("Go to Artist", systemImage: "person.wave.2")
+            }
+        } else if let single = artists.first {
+            Button {
+                onSelectArtist(single)
+            } label: {
+                Label("Go to Artist", systemImage: "person.wave.2")
+            }
+        }
     }
 }
 

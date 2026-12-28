@@ -1575,13 +1575,13 @@ private struct QueueRowView: View {
                             systemImage: track.starred ? "star.slash" : "star"
                         )
                     }
-                    if !artist.isEmpty {
-                        Button {
-                            onGoToArtist(artist)
-                        } label: {
-                            Label("Go to Artist", systemImage: "person.wave.2")
+                    GoToArtistMenuView(
+                        title: title,
+                        artist: artist,
+                        onSelectArtist: { artistName in
+                            onGoToArtist(artistName)
                         }
-                    }
+                    )
                     if !album.isEmpty {
                         Button {
                             onGoToAlbum(album, artist)

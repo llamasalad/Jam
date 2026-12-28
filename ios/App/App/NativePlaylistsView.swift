@@ -475,6 +475,9 @@ struct NativePlaylistDetailView: View {
                         onGoToArtist: {
                             onNavigate(.artist(JamArtistRoute(name: track.artist)))
                         },
+                        onSelectArtist: { artistName in
+                            onNavigate(.artist(JamArtistRoute(name: artistName)))
+                        },
                         onGoToAlbum: {
                             onNavigate(.album(JamAlbumRoute(name: track.album, artist: track.artist)))
                         },

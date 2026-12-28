@@ -617,6 +617,137 @@ final class LibraryStore {
         return (primary, featured)
     }
 
+    /// Returns ordered, deduplicated artist names for a track: primary artist(s) plus any featured artists
+    /// credited in the song title or matching known library artists.
+    func artistsForTrack(title: String, artist: String, excluding excludedArtist: String? = nil) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        let excludedKey = excludedArtist?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+
+        let trimChars = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",;&"))
+        func addArtist(_ raw: String) {
+            let clean = raw.trimmingCharacters(in: trimChars)
+            guard !clean.isEmpty else { return }
+            let key = clean.lowercased()
+            guard !seen.contains(key) else { return }
+            seen.insert(key)
+            result.append(clean)
+        }
+
+        func wordBoundaryMatches(_ needle: String, in haystack: String) -> Bool {
+            let pattern = "(?<!\\w)" + NSRegularExpression.escapedPattern(for: needle) + "(?!\\w)"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                return false
+            }
+            let range = NSRange(haystack.startIndex..<haystack.endIndex, in: haystack)
+            return regex.firstMatch(in: haystack, options: [], range: range) != nil
+        }
+
+        func replacingWordBoundary(_ needle: String, in haystack: String) -> String {
+            let pattern = "(?<!\\w)" + NSRegularExpression.escapedPattern(for: needle) + "(?!\\w)"
+            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
+                return haystack
+            }
+            let range = NSRange(haystack.startIndex..<haystack.endIndex, in: haystack)
+            return regex.stringByReplacingMatches(in: haystack, options: [], range: range, withTemplate: ",")
+        }
+
+        let primary = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let knownArtists = allArtists.sorted { $0.count > $1.count }
+
+        if !primary.isEmpty {
+            addArtist(primary)
+        }
+
+        // Split compound primary artists when they contain known library artists (e.g. "Future & Metro Boomin")
+        if !primary.isEmpty,
+           let compoundRx = try? NSRegularExpression(pattern: "[,&/]|\\band\\b|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bx\\b", options: [.caseInsensitive]) {
+            let pRange = NSRange(primary.startIndex..<primary.endIndex, in: primary)
+            if compoundRx.firstMatch(in: primary, options: [], range: pRange) != nil {
+                for known in knownArtists where known.count >= 2 && known.lowercased() != primary.lowercased() {
+                    if wordBoundaryMatches(known, in: primary) {
+                        addArtist(known)
+                    }
+                }
+            }
+        }
+
+        // Extract explicit featured clauses: (feat. ...), [ft. ...], (with ...), or trailing "feat. ..."
+        var featClauses: [String] = []
+        if let bracketRx = try? NSRegularExpression(
+            pattern: "[\\(\\[]\\s*(?:feat\\.?|ft\\.?|featuring|with)\\s+([^\\)\\]]+)[\\)\\]]",
+            options: [.caseInsensitive]
+        ) {
+            let tRange = NSRange(cleanTitle.startIndex..<cleanTitle.endIndex, in: cleanTitle)
+            for match in bracketRx.matches(in: cleanTitle, options: [], range: tRange) {
+                if match.numberOfRanges > 1, let r = Range(match.range(at: 1), in: cleanTitle) {
+                    featClauses.append(String(cleanTitle[r]).trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+            }
+        }
+        if featClauses.isEmpty,
+           let trailingRx = try? NSRegularExpression(
+               pattern: "(?:^|[\\s\\-–—])(?:feat\\.?|ft\\.?|featuring)\\s+(.+)$",
+               options: [.caseInsensitive]
+           ) {
+            let tRange = NSRange(cleanTitle.startIndex..<cleanTitle.endIndex, in: cleanTitle)
+            if let match = trailingRx.firstMatch(in: cleanTitle, options: [], range: tRange),
+               match.numberOfRanges > 1,
+               let r = Range(match.range(at: 1), in: cleanTitle) {
+                var clause = String(cleanTitle[r])
+                if let parenIdx = clause.firstIndex(where: { $0 == "(" || $0 == "[" }) {
+                    clause = String(clause[..<parenIdx])
+                }
+                let trimmed = clause.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    featClauses.append(trimmed)
+                }
+            }
+        }
+
+        let splitRx = try? NSRegularExpression(
+            pattern: "\\s*(?:,|&|;|\\band\\b|\\bx\\b|\\bfeat\\.?\\b|\\bft\\.?\\b|\\bwith\\b)\\s*",
+            options: [.caseInsensitive]
+        )
+        for clause in featClauses {
+            var remaining = clause
+            for known in knownArtists where known.count >= 2 {
+                if wordBoundaryMatches(known, in: remaining) {
+                    addArtist(known)
+                    remaining = replacingWordBoundary(known, in: remaining)
+                }
+            }
+            if let splitRx {
+                let rRange = NSRange(remaining.startIndex..<remaining.endIndex, in: remaining)
+                let replaced = splitRx.stringByReplacingMatches(in: remaining, options: [], range: rRange, withTemplate: "\n")
+                for part in replaced.split(separator: "\n") {
+                    addArtist(String(part))
+                }
+            } else {
+                addArtist(remaining)
+            }
+        }
+
+        // Also match known library artists appearing in the song title (matching "Featured On" behavior)
+        if !cleanTitle.isEmpty {
+            let titleLower = cleanTitle.lowercased()
+            for known in knownArtists where known.count >= 2 {
+                let kl = known.lowercased()
+                if seen.contains(kl) { continue }
+                if kl == "future" && titleLower.contains("future nostalgia") { continue }
+                if wordBoundaryMatches(known, in: cleanTitle) {
+                    addArtist(known)
+                }
+            }
+        }
+
+        if excludedKey.isEmpty {
+            return result
+        }
+        return result.filter { $0.lowercased() != excludedKey }
+    }
+
     func albums(forArtist artistName: String) -> [JamAlbumSummary] {
         let target = artistName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !target.isEmpty else { return [] }
