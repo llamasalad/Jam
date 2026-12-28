@@ -2548,6 +2548,9 @@ am-lyrics {
   --am-lyrics-highlight-color: #ffffff;
   --am-lyrics-inline-padding: 20px;
   --am-lyrics-line-spacing: 22px;
+  --lyrics-scroll-padding-top: 44%;
+  --am-lyrics-compact-selected-position: 44%;
+  --am-lyrics-wide-selected-position: 44%;
   font-family: 'SF Pro Display', -apple-system, BlinkMacSystemFont, sans-serif;
   color: #ffffff;
 }

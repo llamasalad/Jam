@@ -8047,7 +8047,7 @@ function setupAmLyrics() {
             if (am.shadowRoot && !am.shadowRoot.querySelector('#hide-am-header-style')) {
                 const s = document.createElement('style');
                 s.id = 'hide-am-header-style';
-                s.textContent = '.lyrics-header { display: none !important; }';
+                s.textContent = '.lyrics-header { display: none !important; } .lyrics-container { --lyrics-scroll-padding-top: 44% !important; padding-bottom: 45vh !important; }';
                 am.shadowRoot.appendChild(s);
             }
         };
