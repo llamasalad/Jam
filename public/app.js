@@ -11387,7 +11387,6 @@ const jamParty = (() => {
     const membersListEl = document.getElementById('party-members-list');
     const syncBtn = document.getElementById('party-sync-btn');
     const leaveBtn = document.getElementById('party-leave-btn');
-    const scrubPill = document.getElementById('party-scrub-pill');
 
     let ws = null;
     let roomId = '';
@@ -11396,8 +11395,11 @@ const jamParty = (() => {
     let connected = false;
     let manualLeave = false;
     let seedOnConnect = false;
+    let hasAnnouncedJoin = false;
+    let isReconnecting = false;
     let reconnectAttempt = 0;
     let reconnectTimer = null;
+    let disconnectBadgeTimer = null;
     let pingTimer = null;
     let driftTimer = null;
     let queueBroadcastTimer = null;
@@ -11405,7 +11407,6 @@ const jamParty = (() => {
     let pendingScrubPos = null;
     let scrubThrottleTimer = null;
     let remoteScrubUntil = 0;
-    let scrubPillHideTimer = null;
     let clockOffsetMs = 0;
     let bestRttMs = Infinity;
     let lastRttMs = null;
@@ -11513,8 +11514,6 @@ const jamParty = (() => {
 
     function hideScrubPill() {
         remoteScrubUntil = 0;
-        clearTimeout(scrubPillHideTimer);
-        if (scrubPill) scrubPill.classList.remove('visible');
     }
 
     function showRemoteScrubPreview(name, position) {
@@ -11529,15 +11528,6 @@ const jamParty = (() => {
         if (timeCur) timeCur.textContent = fmt(position);
         if (expTimeCur) expTimeCur.textContent = fmt(position);
         if (vertTimeCur) vertTimeCur.textContent = fmt(position);
-
-        if (scrubPill) {
-            scrubPill.textContent = `${name || 'Listener'} is scrubbing · ${fmt(position)}`;
-            scrubPill.classList.add('visible');
-            clearTimeout(scrubPillHideTimer);
-            scrubPillHideTimer = setTimeout(() => {
-                scrubPill.classList.remove('visible');
-            }, 950);
-        }
     }
 
     function renderUI() {
@@ -11758,18 +11748,20 @@ const jamParty = (() => {
 
     function clearTimers() {
         clearTimeout(reconnectTimer);
+        clearTimeout(disconnectBadgeTimer);
         clearInterval(pingTimer);
         clearInterval(driftTimer);
         clearTimeout(queueBroadcastTimer);
         clearTimeout(scrubThrottleTimer);
         reconnectTimer = null;
+        disconnectBadgeTimer = null;
         pingTimer = null;
         driftTimer = null;
         queueBroadcastTimer = null;
         scrubThrottleTimer = null;
     }
 
-    function connect(targetRoomId, shouldSeed = false) {
+    function connect(targetRoomId, shouldSeed = false, reconnect = false) {
         const cleanCode = String(targetRoomId || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
         if (cleanCode.length < 4) {
             setError('Enter a valid room code (at least 4 characters).');
@@ -11779,11 +11771,15 @@ const jamParty = (() => {
         saveName(getCleanName());
         if (ws) {
             manualLeave = true;
-            try { ws.close(); } catch (_) { }
+            try { ws.close(1000, 'Switching room'); } catch (_) { }
             ws = null;
         }
         clearTimers();
 
+        if (!reconnect || roomId !== cleanCode) {
+            hasAnnouncedJoin = false;
+        }
+        isReconnecting = !!reconnect;
         roomId = cleanCode;
         manualLeave = false;
         seedOnConnect = shouldSeed;
@@ -11796,6 +11792,7 @@ const jamParty = (() => {
             platform: 'web',
             token: token || ''
         });
+        if (reconnect) qs.set('reconnect', '1');
         const wsUrl = `${proto}//${location.host}/api/party/${encodeURIComponent(roomId)}?${qs.toString()}`;
 
         try {
@@ -11808,14 +11805,17 @@ const jamParty = (() => {
         }
 
         ws.onopen = () => {
+            clearTimeout(disconnectBadgeTimer);
+            disconnectBadgeTimer = null;
             connected = true;
+            isReconnecting = false;
             reconnectAttempt = 0;
             setError('');
             sendClockBurst();
             clearInterval(pingTimer);
             pingTimer = setInterval(() => {
                 sendRaw({ type: 'ping', clientTime: Date.now() });
-            }, 15000);
+            }, 25000);
             clearInterval(driftTimer);
             driftTimer = setInterval(runDriftCheck, 1200);
             renderUI();
@@ -11869,7 +11869,10 @@ const jamParty = (() => {
                         applyRemoteState(roomState, { originPeerId: 'server', reason: 'welcome' });
                     }
                 }
-                showToast(`Joined party ${roomId}`);
+                if (!hasAnnouncedJoin) {
+                    hasAnnouncedJoin = true;
+                    showToast(`Joined party ${roomId}`);
+                }
                 return;
             }
 
@@ -11913,19 +11916,27 @@ const jamParty = (() => {
                 renderUI();
                 return;
             }
+            console.warn(`[Party] WS closed (code ${ev?.code || 0}, reason "${ev?.reason || ''}", wasClean ${!!ev?.wasClean})`);
             if (!wasConnected && reconnectAttempt === 0) {
                 const probeRoom = roomId;
                 fetch(`/api/party/${encodeURIComponent(probeRoom)}`, { headers: hdrs() })
                     .then(async (res) => {
                         const body = await res.text().catch(() => '');
-                        console.warn(`[Party] WS closed (code ${ev?.code || 0}). HTTP probe ${res.status}:`, body);
+                        console.warn(`[Party] HTTP probe ${res.status}:`, body);
                     })
                     .catch((err) => console.warn('[Party] Probe failed:', err));
             }
-            renderUI();
+            clearTimeout(disconnectBadgeTimer);
+            if (wasConnected) {
+                disconnectBadgeTimer = setTimeout(() => {
+                    if (!connected && roomId) renderUI();
+                }, 1500);
+            } else {
+                renderUI();
+            }
             const delay = Math.min(8000, 1000 * Math.pow(2, reconnectAttempt++));
             reconnectTimer = setTimeout(() => {
-                if (!manualLeave && roomId) connect(roomId, false);
+                if (!manualLeave && roomId) connect(roomId, false, true);
             }, delay);
         };
 
@@ -11973,6 +11984,8 @@ const jamParty = (() => {
         roomId = '';
         peerId = '';
         connected = false;
+        hasAnnouncedJoin = false;
+        isReconnecting = false;
         members = [];
         roomState = null;
         stateVersion = 0;

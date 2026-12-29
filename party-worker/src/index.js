@@ -150,6 +150,7 @@ export class PartyRoom extends DurableObject {
 
     const name = sanitizeName(url.searchParams.get("name"));
     const platform = (url.searchParams.get("platform") || "web").toLowerCase() === "ios" ? "ios" : "web";
+    const isReconnect = url.searchParams.get("reconnect") === "1";
     const peerId = crypto.randomUUID().slice(0, 12);
 
     await this.ensureLoaded(roomId);
@@ -181,7 +182,7 @@ export class PartyRoom extends DurableObject {
       {
         type: "members",
         members,
-        event: "join",
+        event: isReconnect ? "reconnect" : "join",
         peerId,
         peerName: name,
         serverTime: now,
@@ -379,7 +380,10 @@ export class PartyRoom extends DurableObject {
     }
   }
 
-  async webSocketClose(ws) {
+  async webSocketClose(ws, code, reason) {
+    try {
+      ws.close(code || 1000, reason || "Closed");
+    } catch (_) {}
     await this.handleDisconnect(ws);
   }
 
