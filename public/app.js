@@ -157,6 +157,23 @@ function saveQueueState() {
     }
 }
 
+function tagTrackForParty(t) {
+    if (!t) return t;
+    if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        return { ...t, addedBy: jamParty.displayName };
+    }
+    return t;
+}
+
+function tagTracksForParty(list) {
+    if (!Array.isArray(list)) return [];
+    if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        const by = jamParty.displayName;
+        return list.map(t => t ? { ...t, addedBy: by } : t);
+    }
+    return [...list];
+}
+
 function renderArtistAlbumSub(parentEl, t, viewType) {
     if (!parentEl) return;
     parentEl.innerHTML = '';
@@ -4899,7 +4916,7 @@ function makeRow(t, showMenu = false, inPlaylist = false, options = {}) {
         rowHandlers.right = {
             action: () => {
                 const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-                queue.splice(insertAt, 0, t);
+                queue.splice(insertAt, 0, tagTrackForParty(t));
                 showToast(`Added "${t.title}" to play next`);
                 saveQueueState();
                 renderQueue();
@@ -5459,7 +5476,7 @@ function openCtxMenu(e, t, ctxOptions = {}) {
     if (ctxPlayNext) {
         ctxPlayNext.onclick = () => {
             const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-            queue.splice(insertAt, 0, ...targetTracks);
+            queue.splice(insertAt, 0, ...tagTracksForParty(targetTracks));
             showToast(`Playing ${targetTracks.length} track(s) next`);
             saveQueueState();
             renderQueue();
@@ -5472,7 +5489,7 @@ function openCtxMenu(e, t, ctxOptions = {}) {
     if (ctxAddQueue) {
         ctxAddQueue.onclick = () => {
             const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-            queue.splice(insertAt, 0, ...targetTracks);
+            queue.splice(insertAt, 0, ...tagTracksForParty(targetTracks));
             showToast(`Added ${targetTracks.length} track(s) to play next`);
             saveQueueState();
             renderQueue();
@@ -7056,14 +7073,14 @@ function playTrack(t, list, shuffleOverride = null) {
             const j = Math.floor(Math.random() * (i + 1));
             [rest[i], rest[j]] = [rest[j], rest[i]];
         }
-        queue = [t, ...rest];
+        queue = tagTracksForParty([t, ...rest]);
         qIdx = 0;
     } else {
-        queue = [...list];
+        queue = tagTracksForParty(list);
         qIdx = queue.findIndex(x => x.id === t.id);
         if (qIdx < 0) qIdx = 0;
     }
-    play(t);
+    play(queue[qIdx] || t, qIdx);
     document.querySelectorAll('.track.active').forEach(e => e.classList.remove('active'));
     document.querySelectorAll('.track[data-id="' + t.id + '"]').forEach(row => row.classList.add('active'));
 }
@@ -7128,7 +7145,7 @@ function play(t, explicitIdx) {
             qIdx = existingIdx;
         } else {
             const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-            queue.splice(insertAt, 0, t);
+            queue.splice(insertAt, 0, tagTrackForParty(t));
             qIdx = insertAt;
         }
     }
@@ -11326,7 +11343,7 @@ window.queueNativeTrack = function (trackId) {
     const t = trackMap.get(trackId);
     if (!t) return;
     const insertAt = (qIdx >= 0 && qIdx < queue.length) ? qIdx + 1 : queue.length;
-    queue.splice(insertAt, 0, t);
+    queue.splice(insertAt, 0, tagTrackForParty(t));
     saveQueueState();
     renderQueue();
     schedulePreloadNext();
@@ -11366,7 +11383,6 @@ const jamParty = (() => {
 
     const codeDisplay = document.getElementById('party-code-display');
     const copyLinkBtn = document.getElementById('party-copy-link-btn');
-    const pingLabel = document.getElementById('party-ping-label');
     const memberCountEl = document.getElementById('party-member-count');
     const membersListEl = document.getElementById('party-members-list');
     const syncBtn = document.getElementById('party-sync-btn');
@@ -11421,7 +11437,6 @@ const jamParty = (() => {
     }
 
     function serializeQueueForParty() {
-        const actor = getCleanName();
         return (queue || []).slice(0, 500).map(t => {
             if (!t) return null;
             const out = {
@@ -11434,7 +11449,7 @@ const jamParty = (() => {
             if (t.suffix) out.suffix = t.suffix;
             if (t.coverUrl) out.coverUrl = t.coverUrl;
             if (t.streamUrl) out.streamUrl = t.streamUrl;
-            out.addedBy = t.addedBy || actor;
+            if (t.addedBy) out.addedBy = t.addedBy;
             return out;
         }).filter(Boolean);
     }
@@ -11531,14 +11546,10 @@ const jamParty = (() => {
         if (activeView) activeView.style.display = inRoom ? 'flex' : 'none';
         if (statusBadge) {
             statusBadge.style.display = inRoom ? 'inline-flex' : 'none';
-            statusBadge.textContent = connected ? 'LIVE' : 'RECONNECTING';
+            statusBadge.textContent = connected ? 'LIVE' : 'SYNCING';
+            statusBadge.classList.toggle('reconnecting', inRoom && !connected);
         }
         if (codeDisplay) codeDisplay.textContent = roomId || '------';
-        if (pingLabel) {
-            if (!connected) pingLabel.textContent = 'Reconnecting…';
-            else if (lastRttMs != null) pingLabel.textContent = `Connected · ${Math.round(lastRttMs)}ms`;
-            else pingLabel.textContent = 'Connected';
-        }
         if (memberCountEl) memberCountEl.textContent = String(members.length);
         if (membersListEl) {
             membersListEl.innerHTML = '';
@@ -11560,10 +11571,12 @@ const jamParty = (() => {
         if (sidebarPartyBadge) {
             if (inRoom) {
                 sidebarPartyBadge.style.display = 'inline-flex';
-                sidebarPartyBadge.textContent = `${roomId} · ${Math.max(1, members.length)}`;
+                sidebarPartyBadge.textContent = connected ? 'Live' : 'Syncing';
+                sidebarPartyBadge.classList.toggle('reconnecting', !connected);
             } else {
                 sidebarPartyBadge.style.display = 'none';
                 sidebarPartyBadge.textContent = '';
+                sidebarPartyBadge.classList.remove('reconnecting');
             }
         }
         if (mobilePartyBtn) mobilePartyBtn.classList.toggle('party-active', inRoom);
@@ -11906,11 +11919,6 @@ const jamParty = (() => {
                     .then(async (res) => {
                         const body = await res.text().catch(() => '');
                         console.warn(`[Party] WS closed (code ${ev?.code || 0}). HTTP probe ${res.status}:`, body);
-                        if (!connected && roomId === probeRoom && pingLabel) {
-                            pingLabel.textContent = res.ok
-                                ? `WS upgrade failed (${ev?.code || 1006}) — retrying…`
-                                : `HTTP ${res.status} — retrying…`;
-                        }
                     })
                     .catch((err) => console.warn('[Party] Probe failed:', err));
             }
@@ -11968,6 +11976,19 @@ const jamParty = (() => {
         members = [];
         roomState = null;
         stateVersion = 0;
+        if (Array.isArray(queue) && queue.length) {
+            queue = queue.map(t => {
+                if (t && t.addedBy) {
+                    const copy = { ...t };
+                    delete copy.addedBy;
+                    return copy;
+                }
+                return t;
+            });
+            renderQueue(true);
+            renderVertQueue(true);
+            if (desktopExpandedQueueOpen) renderExpDesktopQueue(true);
+        }
         renderUI();
         if (prevCode) showToast('Left Listening Party');
     }

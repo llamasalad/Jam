@@ -241,7 +241,6 @@
     <div class="modal party-modal">
       <div class="audio-settings-header">
         <div class="party-modal-title-wrap">
-          <h3>Listening Party</h3>
           <span id="party-status-badge" class="party-status-badge" style="display:none">LIVE</span>
         </div>
         <button id="party-modal-close" class="audio-settings-close" type="button"
@@ -267,10 +266,10 @@
         <div class="party-room-card">
           <div class="party-room-meta">
             <span class="party-label">Room Code</span>
-            <span id="party-ping-label" class="party-ping-label">Connecting…</span>
           </div>
           <div class="party-code-row">
-            <button id="party-code-display" type="button" class="party-code-value" title="Copy room code">------</button>
+            <button id="party-code-display" type="button" class="party-code-value"
+              title="Copy room code">------</button>
             <button id="party-copy-link-btn" type="button" class="btn-cancel party-small-btn">Copy Link</button>
           </div>
         </div>
@@ -278,7 +277,6 @@
         <div class="party-members-section">
           <div class="party-members-header">
             <span class="party-label">Listeners (<span id="party-member-count">0</span>)</span>
-            <span class="party-shared-hint">Everyone has controls</span>
           </div>
           <div id="party-members-list" class="party-members-list"></div>
         </div>
@@ -346,6 +344,17 @@
           <li class="sidebar-theme-option" data-theme="abyss-theme">Abyss</li>
           <li class="sidebar-theme-option" data-theme="aurielle-theme">Aurielle</li>
         </ul>
+        <li class="sidebar-item" id="sidebar-party-item">
+          <span class="sidebar-label sidebar-party-label">Party <span id="sidebar-party-badge"
+              class="sidebar-party-badge" style="display:none"></span></span>
+          <div class="sidebar-marquee">
+            <div class="sidebar-marquee-track">
+              Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party
+              &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party
+              &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp;
+            </div>
+          </div>
+        </li>
         <li class="sidebar-item" id="sidebar-settings-item">
           <span class="sidebar-label">Settings</span>
           <div class="sidebar-marquee">
@@ -353,16 +362,6 @@
               Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings
               &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings
               &nbsp;·&nbsp; Settings &nbsp;·&nbsp; Settings &nbsp;·&nbsp;
-            </div>
-          </div>
-        </li>
-        <li class="sidebar-item" id="sidebar-party-item">
-          <span class="sidebar-label sidebar-party-label">Party <span id="sidebar-party-badge" class="sidebar-party-badge" style="display:none"></span></span>
-          <div class="sidebar-marquee">
-            <div class="sidebar-marquee-track">
-              Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party
-              &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party
-              &nbsp;·&nbsp; Party &nbsp;·&nbsp; Party &nbsp;·&nbsp;
             </div>
           </div>
         </li>

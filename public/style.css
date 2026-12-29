@@ -346,6 +346,7 @@ body {
 #theme-toggle,
 #settings-toggle,
 #sort-btn,
+#mobile-party-btn,
 #new-playlist-btn,
 #playlist-edit-btn,
 #playlist-shuffle-btn,
@@ -3995,16 +3996,14 @@ body.menu-open .queue-remove {
     letter-spacing: inherit;
     line-height: inherit;
     pointer-events: none;
-    background-image: linear-gradient(
-      125deg,
-      #ff4fd8 0%,
-      #a855f7 18%,
-      #5eead4 36%,
-      #4ade80 50%,
-      #ff5e7e 68%,
-      #f472b6 84%,
-      #ff4fd8 100%
-    );
+    background-image: linear-gradient(125deg,
+        #ff4fd8 0%,
+        #a855f7 18%,
+        #5eead4 36%,
+        #4ade80 50%,
+        #ff5e7e 68%,
+        #f472b6 84%,
+        #ff4fd8 100%);
     background-size: 260% 260%;
     background-position: var(--logo-bg-pos, 0% 50%);
     -webkit-background-clip: text;
@@ -4748,6 +4747,7 @@ body.menu-open .queue-remove {
   #header-top-actions #sort-btn,
   #header-top-actions #theme-toggle,
   #header-top-actions #settings-toggle,
+  #header-top-actions #mobile-party-btn,
   #header-top-actions #library-back {
     font-size: 20px;
     color: var(--muted);
@@ -6628,7 +6628,6 @@ body.menu-open .queue-remove {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .sidebar-party-badge::before {
@@ -6640,28 +6639,31 @@ body.menu-open .queue-remove {
   animation: partyPulse 1.8s ease-in-out infinite;
 }
 
-#mobile-party-btn {
-  position: relative;
-  background: none;
-  border: none;
+.sidebar-party-badge.reconnecting,
+.party-status-badge.reconnecting {
   color: var(--muted);
-  font-size: 20px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 4px;
-  transition: color 0.15s;
+  background: var(--surface3);
+  border-color: var(--border2);
 }
 
+.sidebar-party-badge.reconnecting::before,
+.party-status-badge.reconnecting::before {
+  background: var(--muted);
+}
+
+#mobile-party-btn {
+  position: relative;
+}
+
+#header-top-actions #mobile-party-btn.party-active,
 #mobile-party-btn.party-active {
   color: var(--accent);
 }
 
 .mobile-party-dot {
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: -3px;
+  right: -3px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
@@ -6671,8 +6673,17 @@ body.menu-open .queue-remove {
 }
 
 @keyframes partyPulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.45; transform: scale(0.8); }
+
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.45;
+    transform: scale(0.8);
+  }
 }
 
 .party-modal {
@@ -6697,7 +6708,6 @@ body.menu-open .queue-remove {
   border-radius: 999px;
   background: color-mix(in srgb, var(--accent) 20%, transparent);
   color: var(--accent);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
 .party-status-badge::before {
@@ -6803,12 +6813,6 @@ body.menu-open .queue-remove {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-}
-
-.party-ping-label {
-  font-size: 11px;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
 }
 
 .party-code-row {
@@ -6976,6 +6980,7 @@ body.menu-open .queue-remove {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   .sidebar-party-badge::before,
   .mobile-party-dot,
   .party-status-badge::before {
