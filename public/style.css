@@ -1241,11 +1241,21 @@ body.is-playing .music-bars span {
 #suggested-container .album-card {
   flex: 0 0 120px;
   height: 120px;
+  border-radius: 10px;
   scroll-snap-align: start;
+  transition: box-shadow 0.22s ease;
+}
+
+.artist-albums-section .album-card.is-hovered {
+  box-shadow: 0 18px 34px rgba(0, 0, 0, 0.45);
+}
+
+.artist-albums-section .album-card:active {
+  transition: box-shadow 0.22s ease;
 }
 
 .artist-albums-section {
-  padding: 0px 0px 10px 10px;
+  padding: 0 0 6px 0;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1253,6 +1263,8 @@ body.is-playing .music-bars span {
   display: flex;
   flex-wrap: nowrap;
   gap: 16px;
+  padding: 12px 14px;
+  scroll-padding-left: 14px;
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
@@ -1260,7 +1272,6 @@ body.is-playing .music-bars span {
   scrollbar-width: none;
   -ms-overflow-style: none;
   -webkit-overflow-scrolling: touch;
-  padding-right: 10px;
 }
 
 .artist-albums-section #suggested-container::-webkit-scrollbar {
@@ -3209,7 +3220,7 @@ body.menu-open .queue-remove {
 
 @media (hover: hover) and (pointer: fine) {
 
-  .album-card:not(.catalog-grid .album-card):hover,
+  .album-card:not(.catalog-grid .album-card):not(.artist-albums-section .album-card):hover,
   .artist-card:not(.catalog-grid .artist-card):hover {
     transform: translate3d(0, -3px, 0) scale(1.02);
     box-shadow: 0 14px 26px rgba(0, 0, 0, 0.34);

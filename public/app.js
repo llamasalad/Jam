@@ -4265,6 +4265,7 @@ function renderList() {
 
                         card.append(overlay, label);
                         card.onclick = () => openAlbumDetail(albumName, card);
+                        attachMotionHoverSpring(card, { hoverScale: 1.10 });
 
                         if (data.artwork) {
                             const cachedBg = coverCacheGet(data.artwork);
