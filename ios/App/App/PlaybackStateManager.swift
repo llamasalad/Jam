@@ -402,16 +402,19 @@ final class PlaybackStateManager {
         if shouldShuffle {
             var rest = list.filter { $0.id != target.id }
             rest.shuffle()
-            nativeQueue = [target] + rest
+            nativeQueue = tagForPartyIfNeeded([target] + rest)
             queueIndex = 0
         } else {
-            nativeQueue = list
+            nativeQueue = tagForPartyIfNeeded(list)
             queueIndex = nativeQueue.firstIndex(where: { $0.id == target.id }) ?? 0
         }
 
         syncQueueDictionaries()
         saveQueueState()
         loadAndPlayCurrent(autoPlay: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendState(reason: "track_change", position: 0, isPlaying: true)
+        }
     }
 
     private func loadAndPlayCurrent(autoPlay: Bool, seekTo: Double? = nil, retryNonce: Int? = nil) {
@@ -501,7 +504,16 @@ final class PlaybackStateManager {
     // MARK: - Transport & Queue Controls
 
     func togglePlayPause() {
+        let willPlay = !engine.isCurrentlyPlaying
         engine.togglePlayPause()
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            let pos = engine.liveCurrentTime()
+            if willPlay {
+                ListeningPartyManager.shared.sendPlay(position: pos)
+            } else {
+                ListeningPartyManager.shared.sendPause(position: pos)
+            }
+        }
     }
 
     func triggerNext() {
@@ -513,16 +525,25 @@ final class PlaybackStateManager {
         if !force && currentTime > 3.0 {
             currentTime = 0
             engine.seek(to: 0)
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.sendSeek(position: 0, isPlaying: isPlaying)
+            }
             return
         }
         if repeatMode == "off" && queueIndex <= 0 {
             currentTime = 0
             engine.seek(to: 0)
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.sendSeek(position: 0, isPlaying: isPlaying)
+            }
             return
         }
         queueIndex = (queueIndex - 1 + nativeQueue.count) % nativeQueue.count
         saveQueueState()
         loadAndPlayCurrent(autoPlay: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendState(reason: "track_change", position: 0, isPlaying: true)
+        }
     }
 
     func performSeek(to time: Double) {
@@ -531,6 +552,9 @@ final class PlaybackStateManager {
         updateActiveLyricIndexOnly(time)
         persistPlaybackPosition(force: true)
         engine.seek(to: time)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendSeek(position: time, isPlaying: isPlaying)
+        }
     }
 
     func toggleShuffle() {
@@ -544,6 +568,9 @@ final class PlaybackStateManager {
             syncQueueDictionaries()
             saveQueueState()
             schedulePreloadNext(force: true)
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.scheduleQueueBroadcast(reason: "shuffle")
+            }
         }
     }
 
@@ -555,6 +582,9 @@ final class PlaybackStateManager {
         default: repeatMode = "off"
         }
         schedulePreloadNext(force: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendState(reason: "repeat_change")
+        }
     }
 
     func toggleCanvas() {
@@ -606,11 +636,14 @@ final class PlaybackStateManager {
         guard let track else { return }
 
         let insertAt = (queueIndex >= 0 && queueIndex < nativeQueue.count) ? queueIndex + 1 : nativeQueue.count
-        nativeQueue.insert(track, at: insertAt)
+        nativeQueue.insert(tagForPartyIfNeeded(track), at: insertAt)
         syncQueueDictionaries()
         saveQueueState()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         schedulePreloadNext(force: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.scheduleQueueBroadcast(reason: "queue_add")
+        }
     }
 
     func queueTrack(at index: Int) -> JamTrack? {
@@ -631,6 +664,9 @@ final class PlaybackStateManager {
         saveQueueState()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         schedulePreloadNext(force: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.scheduleQueueBroadcast(reason: "queue_clear")
+        }
     }
 
     func playQueueItem(at index: Int) {
@@ -638,6 +674,9 @@ final class PlaybackStateManager {
         queueIndex = index
         saveQueueState()
         loadAndPlayCurrent(autoPlay: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendState(reason: "track_change", position: 0, isPlaying: true)
+        }
     }
 
     func moveQueueItem(from source: IndexSet, to destination: Int) {
@@ -655,6 +694,9 @@ final class PlaybackStateManager {
         syncQueueDictionaries()
         saveQueueState()
         schedulePreloadNext(force: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.scheduleQueueBroadcast(reason: "queue_move")
+        }
     }
 
     func removeQueueItem(at index: Int) {
@@ -682,6 +724,9 @@ final class PlaybackStateManager {
             currentTime = 0
             clearPersistedPlaybackPosition()
             clearLyricsState()
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.sendState(reason: "queue_remove", position: 0, isPlaying: false)
+            }
             return
         }
 
@@ -696,8 +741,14 @@ final class PlaybackStateManager {
 
         if removedCurrent {
             loadAndPlayCurrent(autoPlay: wasPlaying)
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.sendState(reason: "queue_remove", position: 0, isPlaying: wasPlaying)
+            }
         } else {
             schedulePreloadNext(force: true)
+            if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                ListeningPartyManager.shared.scheduleQueueBroadcast(reason: "queue_remove")
+            }
         }
     }
 
@@ -760,6 +811,10 @@ final class PlaybackStateManager {
 
     private func advanceQueue(isAuto: Bool) {
         guard !nativeQueue.isEmpty else { return }
+        if isAuto && ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendTrackEnded()
+            return
+        }
         if isAuto, let finished = currentTrack {
             if !finished.isPreview {
                 LibraryStore.shared.recordRecentlyPlayed(trackId: finished.id)
@@ -787,11 +842,17 @@ final class PlaybackStateManager {
         queueIndex = (queueIndex + 1) % nativeQueue.count
         saveQueueState()
         loadAndPlayCurrent(autoPlay: true)
+        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+            ListeningPartyManager.shared.sendState(reason: "track_change", position: 0, isPlaying: true)
+        }
     }
 
     // MARK: - Gapless Preloading
 
     private func nextTrackForPreload() -> JamTrack? {
+        if ListeningPartyManager.shared.isConnected {
+            return nil
+        }
         guard !nativeQueue.isEmpty && queueIndex >= 0 && queueIndex < nativeQueue.count else { return nil }
         if repeatMode == "one" {
             return nativeQueue[queueIndex]
@@ -1236,7 +1297,163 @@ final class PlaybackStateManager {
                 "duration": track.duration,
                 "suffix": track.suffix,
                 "coverUrl": JamAPIClient.shared.coverArtURL(for: track, size: 300)?.absoluteString ?? "",
+                "addedBy": track.addedBy ?? "",
             ]
+        }
+    }
+
+    // MARK: - Listening Party Integration
+
+    func partyQueueSnapshot() -> [JamTrack] {
+        nativeQueue
+    }
+
+    private func tagForPartyIfNeeded(_ track: JamTrack) -> JamTrack {
+        guard ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote else {
+            return track
+        }
+        var copy = track
+        copy.addedBy = ListeningPartyManager.shared.cleanDisplayName
+        return copy
+    }
+
+    private func tagForPartyIfNeeded(_ tracks: [JamTrack]) -> [JamTrack] {
+        guard ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote else {
+            return tracks
+        }
+        let by = ListeningPartyManager.shared.cleanDisplayName
+        return tracks.map { track in
+            var copy = track
+            copy.addedBy = by
+            return copy
+        }
+    }
+
+    func handlePartyDidConnect() {
+        lastPreloadKey = nil
+        engine.clearPreloadedNext()
+    }
+
+    func handlePartyDidLeave() {
+        var didChange = false
+        for idx in nativeQueue.indices where nativeQueue[idx].addedBy != nil {
+            nativeQueue[idx].addedBy = nil
+            didChange = true
+        }
+        if didChange {
+            syncQueueDictionaries()
+            saveQueueState()
+        }
+        schedulePreloadNext(force: true)
+    }
+
+    func applyPartySeek(to seconds: Double) {
+        guard seconds.isFinite && seconds >= 0 else { return }
+        currentTime = seconds
+        updateActiveLyricIndexOnly(seconds)
+        persistPlaybackPosition(force: true)
+        engine.seek(to: seconds)
+    }
+
+    func applyPartyRemoteState(
+        queueDTOs: [PartyTrackDTO],
+        queueIndex remoteIdx: Int,
+        isPlaying remotePlaying: Bool,
+        position targetPos: Double,
+        repeatMode remoteRepeat: String?,
+        reason: String
+    ) {
+        if let remoteRepeat, (remoteRepeat == "off" || remoteRepeat == "all" || remoteRepeat == "one"),
+           repeatMode != remoteRepeat {
+            repeatMode = remoteRepeat
+        }
+
+        let store = LibraryStore.shared
+        var lookup: [String: JamTrack] = Dictionary(store.tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (_, list) in store.playlistTracks {
+            for t in list where lookup[t.id] == nil {
+                lookup[t.id] = t
+            }
+        }
+
+        let hydrated: [JamTrack] = queueDTOs.map { dto in
+            let addedByVal = (dto.addedBy?.isEmpty == false) ? dto.addedBy : nil
+            if var local = lookup[dto.id] {
+                local.addedBy = addedByVal
+                return local
+            }
+            let remoteCover: String? = {
+                guard let raw = dto.coverUrl, raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return nil }
+                return raw
+            }()
+            let remoteStream: String? = {
+                guard let raw = dto.streamUrl, raw.hasPrefix("http://") || raw.hasPrefix("https://") else { return nil }
+                return raw
+            }()
+            return JamTrack(
+                id: dto.id,
+                title: dto.title,
+                artist: dto.artist,
+                album: dto.album,
+                duration: dto.duration,
+                suffix: dto.suffix ?? "flac",
+                starred: false,
+                genre: "",
+                coverArt: dto.id,
+                streamUrl: remoteStream,
+                customCoverUrl: remoteCover,
+                addedBy: addedByVal
+            )
+        }
+
+        let prevTrackId = currentTrack?.id ?? activeTrackId
+        nativeQueue = hydrated
+
+        if hydrated.isEmpty || remoteIdx < 0 {
+            queueIndex = -1
+            activeTrackId = ""
+            lastActiveTrack = nil
+            syncQueueDictionaries()
+            saveQueueState()
+            engine.stopAndClear()
+            title = ""
+            artist = ""
+            album = ""
+            coverUrl = ""
+            canvasUrl = ""
+            duration = 0
+            currentTime = 0
+            isPlaying = false
+            clearPersistedPlaybackPosition()
+            clearLyricsState()
+            return
+        }
+
+        let clampedIdx = max(0, min(remoteIdx, hydrated.count - 1))
+        queueIndex = clampedIdx
+        syncQueueDictionaries()
+        saveQueueState()
+
+        let targetTrack = hydrated[clampedIdx]
+        let trackChanged = targetTrack.id != prevTrackId || !engine.hasActiveItem
+
+        if trackChanged {
+            loadAndPlayCurrent(autoPlay: remotePlaying, seekTo: targetPos > 0.35 ? targetPos : nil)
+        } else {
+            let livePos = engine.liveCurrentTime()
+            if reason == "seek" || reason == "track_ended" || abs(targetPos - livePos) > 0.45 {
+                applyPartySeek(to: targetPos)
+            }
+            if remotePlaying {
+                if !engine.isCurrentlyPlaying {
+                    engine.play()
+                }
+            } else {
+                engine.setPlaybackRate(1.0)
+                if engine.isCurrentlyPlaying {
+                    engine.pause()
+                }
+            }
         }
     }
 

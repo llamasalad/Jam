@@ -36,6 +36,7 @@ struct JamTrack: Identifiable, Codable, Hashable {
     let albumGain: Double?
     let trackPeak: Double?
     let albumPeak: Double?
+    var addedBy: String?
 
     var isPreview: Bool {
         if let stream = streamUrl, !stream.isEmpty { return true }
@@ -65,7 +66,8 @@ struct JamTrack: Identifiable, Codable, Hashable {
         trackGain: Double? = nil,
         albumGain: Double? = nil,
         trackPeak: Double? = nil,
-        albumPeak: Double? = nil
+        albumPeak: Double? = nil,
+        addedBy: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -82,6 +84,7 @@ struct JamTrack: Identifiable, Codable, Hashable {
         self.albumGain = albumGain
         self.trackPeak = trackPeak
         self.albumPeak = albumPeak
+        self.addedBy = addedBy
     }
 }
 

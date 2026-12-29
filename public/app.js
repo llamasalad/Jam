@@ -12003,7 +12003,7 @@ const jamParty = (() => {
             if (desktopExpandedQueueOpen) renderExpDesktopQueue(true);
         }
         renderUI();
-        if (prevCode) showToast('Left Listening Party');
+        if (prevCode) showToast('You left the party');
     }
 
     function openModal(prefillCode = '') {

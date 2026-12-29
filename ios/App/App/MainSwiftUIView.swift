@@ -11,11 +11,13 @@ enum JamMainTab: Hashable {
 struct MainSwiftUIView: View {
     private var state: PlaybackStateManager { .shared }
     private var store: LibraryStore { .shared }
+    private var party: ListeningPartyManager { .shared }
     @State private var selectedTab: JamMainTab = .home
     @State private var searchQuery: String = ""
     @State private var showExpandedPlayer: Bool = false
     @State private var showThemePicker: Bool = false
     @State private var showAudioSettings: Bool = false
+    @State private var showListeningParty: Bool = false
     @State private var homeNavPath = NavigationPath()
     @State private var libraryNavPath = NavigationPath()
     @State private var playlistsNavPath = NavigationPath()
@@ -209,6 +211,16 @@ struct MainSwiftUIView: View {
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
+        .sheet(isPresented: $showListeningParty) {
+            NativePartySheetView()
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .onOpenURL { url in
+            if party.handleIncomingURL(url) {
+                showListeningParty = true
+            }
+        }
     }
 
     @ViewBuilder
@@ -240,6 +252,24 @@ struct MainSwiftUIView: View {
 
     @ToolbarContentBuilder
     private func sharedTopBarToolbar() -> some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Button(action: {
+                showListeningParty = true
+            }) {
+                Image(systemName: "antenna.radiowaves.left.and.right")
+                    .foregroundStyle(party.isInParty ? state.themeAccentColor : Color.primary)
+                    .overlay(alignment: .topTrailing) {
+                        if party.isInParty {
+                            Circle()
+                                .fill(party.isConnected && !party.showSyncingBadge ? state.themeAccentColor : Color.secondary)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 3, y: -3)
+                        }
+                    }
+            }
+            .accessibilityLabel("Listening Party")
+        }
+
         ToolbarItem(placement: .topBarTrailing) {
             Button(action: {
                 themeChangePulse += 1
@@ -278,6 +308,9 @@ struct MainSwiftUIView: View {
                 Divider()
 
                 Button(role: .destructive) {
+                    if party.isInParty {
+                        party.leaveRoom()
+                    }
                     homeNavPath = NavigationPath()
                     libraryNavPath = NavigationPath()
                     playlistsNavPath = NavigationPath()
@@ -700,6 +733,7 @@ private struct LyricSnippetView: View {
 
 struct PlaybackProgressView: View {
     private var state: PlaybackStateManager { .shared }
+    private var party: ListeningPartyManager { .shared }
     @State private var localTime: Double = 0
     @State private var isDragging: Bool = false
 
@@ -713,6 +747,9 @@ struct PlaybackProgressView: View {
                     },
                     set: { newValue in
                         localTime = newValue
+                        if isDragging && party.isConnected {
+                            party.sendScrubPreview(newValue)
+                        }
                     }
                 ),
                 in: 0...max(state.duration, 1.0),
@@ -726,9 +763,15 @@ struct PlaybackProgressView: View {
             .tint(.primary)
             .sliderThumbVisibility(.hidden)
             .onChange(of: state.currentTime, initial: true) { _, newTime in
-                if !isDragging {
+                if !isDragging && !party.isRemoteScrubbing {
                     let upper = max(state.duration, 1.0)
                     localTime = min(max(newTime, 0.0), upper)
+                }
+            }
+            .onChange(of: party.remoteScrubPosition) { _, remotePos in
+                if !isDragging, let remotePos {
+                    let upper = max(state.duration, 1.0)
+                    localTime = min(max(remotePos, 0.0), upper)
                 }
             }
 
@@ -745,7 +788,8 @@ struct PlaybackProgressView: View {
             }
         }
         .onChange(of: state.title) { _, _ in
-            localTime = 0
+            let upper = max(state.duration, 1.0)
+            localTime = min(max(state.currentTime, 0.0), upper)
             isDragging = false
         }
     }
@@ -1426,11 +1470,13 @@ struct QueueView: View {
                                 let trackId = (item["id"] as? String) ?? ""
                                 let resolvedTrack = store.tracks.first(where: { $0.id == trackId })
                                     ?? state.queueTrack(at: index)
+                                let addedBy = (item["addedBy"] as? String) ?? ""
                                 QueueRowView(
                                     title: (item["title"] as? String) ?? "Unknown",
                                     artist: (item["artist"] as? String) ?? "",
                                     album: (item["album"] as? String) ?? "",
                                     coverUrl: (item["coverUrl"] as? String) ?? "",
+                                    addedBy: ListeningPartyManager.shared.isInParty ? addedBy : "",
                                     track: resolvedTrack,
                                     isActive: isActive,
                                     isPlaying: state.isPlaying,
@@ -1504,6 +1550,7 @@ private struct QueueRowView: View {
     let artist: String
     let album: String
     let coverUrl: String
+    let addedBy: String
     let track: JamTrack?
     let isActive: Bool
     let isPlaying: Bool
@@ -1546,11 +1593,21 @@ private struct QueueRowView: View {
                         }
                     }
 
-                    if !artist.isEmpty {
-                        Text(artist)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                    if !artist.isEmpty || !addedBy.isEmpty {
+                        HStack(spacing: 4) {
+                            if !artist.isEmpty {
+                                Text(artist)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                            if !addedBy.isEmpty {
+                                Text("· \(addedBy)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(accentColor.opacity(0.88))
+                                    .lineLimit(1)
+                            }
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

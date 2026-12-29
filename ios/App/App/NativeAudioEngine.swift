@@ -71,6 +71,10 @@ final class NativeAudioEngine: NSObject {
         return ct.isNaN ? 0 : ct
     }
 
+    func liveCurrentTime() -> Double {
+        currentElapsedSeconds
+    }
+
     /// Direct, zero-lag playback clock read from AVQueuePlayer for 60-120 fps word-synced lyrics.
     var exactPlaybackSeconds: Double {
         if let recent = recentSeekTarget {
@@ -163,21 +167,38 @@ final class NativeAudioEngine: NSObject {
 
         commandCenter.playCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.play()
+                guard let self else { return }
+                self.play()
+                if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                    ListeningPartyManager.shared.sendPlay(position: self.liveCurrentTime())
+                }
             }
             return .success
         }
 
         commandCenter.pauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.pause()
+                guard let self else { return }
+                self.pause()
+                if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                    ListeningPartyManager.shared.sendPause(position: self.liveCurrentTime())
+                }
             }
             return .success
         }
 
         commandCenter.togglePlayPauseCommand.addTarget { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.togglePlayPause()
+                guard let self else { return }
+                let willPlay = !self.isCurrentlyPlaying
+                self.togglePlayPause()
+                if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                    if willPlay {
+                        ListeningPartyManager.shared.sendPlay(position: self.liveCurrentTime())
+                    } else {
+                        ListeningPartyManager.shared.sendPause(position: self.liveCurrentTime())
+                    }
+                }
             }
             return .success
         }
@@ -195,6 +216,9 @@ final class NativeAudioEngine: NSObject {
                 let currentSeconds = self.currentElapsedSeconds
                 if currentSeconds > 3.0 {
                     self.seek(to: 0.0)
+                    if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                        ListeningPartyManager.shared.sendSeek(position: 0.0, isPlaying: self.isCurrentlyPlaying)
+                    }
                 } else {
                     self.onPreviousCommand?()
                 }
@@ -208,7 +232,11 @@ final class NativeAudioEngine: NSObject {
             }
             let targetTime = positionEvent.positionTime
             Task { @MainActor [weak self] in
-                self?.seek(to: targetTime)
+                guard let self else { return }
+                self.seek(to: targetTime)
+                if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+                    ListeningPartyManager.shared.sendSeek(position: targetTime, isPlaying: self.isCurrentlyPlaying)
+                }
             }
             return .success
         }
@@ -353,6 +381,23 @@ final class NativeAudioEngine: NSObject {
         NotificationCenter.default.addObserver(self, selector: #selector(playerItemFailedToPlay(_:)), name: .AVPlayerItemFailedToPlayToEndTime, object: playerItem)
     }
 
+    var hasActiveItem: Bool {
+        player?.currentItem != nil
+    }
+
+    var isItemReadyForPlayback: Bool {
+        player?.currentItem?.status == .readyToPlay
+    }
+
+    func setPlaybackRate(_ rate: Float) {
+        guard let player, rate.isFinite, rate > 0 else { return }
+        if player.timeControlStatus == .playing || player.rate > 0 {
+            if abs(player.rate - rate) > 0.005 {
+                player.rate = rate
+            }
+        }
+    }
+
     func play() {
         guard let player, player.currentItem != nil else { return }
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -363,6 +408,9 @@ final class NativeAudioEngine: NSObject {
         }
         shouldPlayAfterPendingSeek = false
         player.play()
+        if abs(player.rate - 1.0) > 0.005 {
+            player.rate = 1.0
+        }
         updateNowPlayingInfo(rate: 1.0)
         onPlayingChanged?(true)
     }

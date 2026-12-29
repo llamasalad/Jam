@@ -113,6 +113,44 @@ final class JamAPIClient {
         return comps?.url
     }
 
+    // MARK: - Listening Party API
+
+    func createPartyRoom() async throws -> String {
+        let req = try makeRequest(path: "/api/party/create", method: "POST")
+        let data = try await send(req)
+        struct CreateResponse: Decodable {
+            let roomId: String
+        }
+        let decoded = try JSONDecoder().decode(CreateResponse.self, from: data)
+        let clean = decoded.roomId.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard clean.count >= 4 else { throw JamAPIError.serverError(500) }
+        return clean
+    }
+
+    func partyWebSocketURL(roomId: String, name: String, isReconnect: Bool) -> URL? {
+        guard !authToken.isEmpty else { return nil }
+        let wsBase = baseURLString
+            .replacingOccurrences(of: "https://", with: "wss://")
+            .replacingOccurrences(of: "http://", with: "ws://")
+        var comps = URLComponents(string: "\(wsBase)/api/party/\(roomId)")
+        var items = [
+            URLQueryItem(name: "name", value: name),
+            URLQueryItem(name: "platform", value: "ios"),
+            URLQueryItem(name: "token", value: authToken),
+        ]
+        if isReconnect {
+            items.append(URLQueryItem(name: "reconnect", value: "1"))
+        }
+        comps?.queryItems = items
+        return comps?.url
+    }
+
+    func partyInviteURL(roomId: String) -> URL? {
+        var comps = URLComponents(string: baseURLString)
+        comps?.queryItems = [URLQueryItem(name: "party", value: roomId)]
+        return comps?.url
+    }
+
     func verifyAuthToken(_ candidate: String) async -> Bool {
         let trimmed = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
