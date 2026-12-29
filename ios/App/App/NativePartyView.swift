@@ -28,13 +28,13 @@ struct NativePartySheetView: View {
                 .padding(.bottom, 28)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("Listening Party")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if party.isInParty {
+                if party.isInParty {
+                    ToolbarItem(placement: .topBarLeading) {
                         statusPill
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {
@@ -72,14 +72,16 @@ struct NativePartySheetView: View {
             Text(isLive ? "LIVE" : "SYNCING")
                 .font(.caption2.weight(.bold))
                 .tracking(0.6)
+                .lineLimit(1)
         }
         .foregroundStyle(isLive ? accent : Color.secondary)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 4)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 5)
         .background(
             Capsule(style: .continuous)
                 .fill(isLive ? accent.opacity(0.16) : Color(.tertiarySystemFill))
         )
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private var setupPartyContent: some View {
@@ -121,7 +123,7 @@ struct NativePartySheetView: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .font(.subheadline.weight(.semibold))
                     }
-                    Text("Start Listening Party")
+                    Text("Start Party")
                         .font(.subheadline.weight(.semibold))
                 }
                 .foregroundStyle(.black)
@@ -150,7 +152,7 @@ struct NativePartySheetView: View {
             .padding(.vertical, 2)
 
             HStack(spacing: 10) {
-                TextField("Room code (e.g. K7M2QP)", text: $codeInput)
+                TextField("Room code", text: $codeInput)
                     .font(.system(.body, design: .monospaced).weight(.semibold))
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()

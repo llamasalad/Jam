@@ -11383,6 +11383,7 @@ const jamParty = (() => {
 
     const codeDisplay = document.getElementById('party-code-display');
     const copyLinkBtn = document.getElementById('party-copy-link-btn');
+    const codeTextEl = document.getElementById('party-code-text');
     const memberCountEl = document.getElementById('party-member-count');
     const membersListEl = document.getElementById('party-members-list');
     const syncBtn = document.getElementById('party-sync-btn');
@@ -11413,6 +11414,7 @@ const jamParty = (() => {
     let members = [];
     let roomState = null;
     let stateVersion = 0;
+    let copyCodeFeedbackTimer = null;
     let isApplyingRemote = false;
 
     function getCleanName() {
@@ -11539,7 +11541,8 @@ const jamParty = (() => {
             statusBadge.textContent = connected ? 'LIVE' : 'SYNCING';
             statusBadge.classList.toggle('reconnecting', inRoom && !connected);
         }
-        if (codeDisplay) codeDisplay.textContent = roomId || '------';
+        if (codeTextEl) codeTextEl.textContent = roomId || '------';
+        else if (codeDisplay) codeDisplay.textContent = roomId || '------';
         if (memberCountEl) memberCountEl.textContent = String(members.length);
         if (membersListEl) {
             membersListEl.innerHTML = '';
@@ -12054,6 +12057,11 @@ const jamParty = (() => {
             if (!roomId) return;
             try {
                 await navigator.clipboard.writeText(roomId);
+                codeDisplay.classList.add('copied');
+                clearTimeout(copyCodeFeedbackTimer);
+                copyCodeFeedbackTimer = setTimeout(() => {
+                    codeDisplay.classList.remove('copied');
+                }, 1500);
                 showToast(`Copied room code ${roomId}`);
             } catch (_) {
                 showToast(`Room code: ${roomId}`);

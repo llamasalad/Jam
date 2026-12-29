@@ -252,11 +252,11 @@
           <label class="party-label" for="party-name-input">Your Name</label>
           <input id="party-name-input" type="text" maxlength="28" placeholder="Listener" autocomplete="off" />
         </div>
-        <button id="party-create-btn" type="button" class="btn-confirm party-primary-btn">Start Listening Party</button>
+        <button id="party-create-btn" type="button" class="btn-confirm party-primary-btn">Start Party</button>
         <div class="party-divider"><span>or join a room</span></div>
         <div class="party-join-row">
-          <input id="party-code-input" type="text" maxlength="12" placeholder="Room code (e.g. K7M2QP)"
-            autocomplete="off" spellcheck="false" />
+          <input id="party-code-input" type="text" maxlength="12" placeholder="Room code" autocomplete="off"
+            spellcheck="false" />
           <button id="party-join-btn" type="button" class="btn-confirm">Join</button>
         </div>
         <div id="party-error-msg" class="party-error-msg" style="display:none"></div>
@@ -268,8 +268,21 @@
             <span class="party-label">Room Code</span>
           </div>
           <div class="party-code-row">
-            <button id="party-code-display" type="button" class="party-code-value"
-              title="Copy room code">------</button>
+            <button id="party-code-display" type="button" class="party-code-value" title="Copy room code"
+              aria-label="Copy room code">
+              <span id="party-code-text">------</span>
+              <span class="party-code-copy-icon" aria-hidden="true">
+                <svg class="party-copy-svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                  stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <svg class="party-check-svg" width="15" height="15" viewBox="0 0 24 24" fill="none"
+                  stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="20 6 9 17 4 12"></polyline>
+                </svg>
+              </span>
+            </button>
             <button id="party-copy-link-btn" type="button" class="btn-cancel party-small-btn">Copy Link</button>
           </div>
         </div>

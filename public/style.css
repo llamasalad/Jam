@@ -2222,7 +2222,7 @@ body.player-open #main {
 .section-title {
   display: flex;
   font-size: 25px;
-  font-weight: 500;
+  font-weight: 600;
   margin-bottom: 10px;
   color: var(--accent);
   align-items: center;
@@ -3890,7 +3890,8 @@ body.menu-open .queue-remove {
 
   body.detail-view #theme-toggle,
   body.detail-view #settings-toggle,
-  body.detail-view #sort-btn {
+  body.detail-view #sort-btn,
+  body.detail-view #mobile-party-btn {
     display: none;
   }
 
@@ -5764,7 +5765,7 @@ body.menu-open .queue-remove {
   height: 30px;
   border-radius: 50%;
   cursor: pointer;
-  font-size: 13px;
+  font-size: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6744,8 +6745,8 @@ body.menu-open .queue-remove {
   padding: 10px 16px;
   border: none;
   border-radius: 10px;
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -6823,6 +6824,9 @@ body.menu-open .queue-remove {
 }
 
 .party-code-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   background: none;
   border: none;
   padding: 0;
@@ -6833,6 +6837,36 @@ body.menu-open .queue-remove {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   cursor: pointer;
   text-align: left;
+  transition: opacity 0.15s ease;
+}
+
+.party-code-value:hover .party-code-copy-icon {
+  color: var(--text);
+}
+
+.party-code-copy-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  letter-spacing: 0;
+  transition: color 0.15s ease, transform 0.15s ease;
+}
+
+.party-code-copy-icon .party-check-svg {
+  display: none;
+}
+
+.party-code-value.copied .party-code-copy-icon {
+  color: var(--accent);
+}
+
+.party-code-value.copied .party-copy-svg {
+  display: none;
+}
+
+.party-code-value.copied .party-check-svg {
+  display: block;
 }
 
 .party-small-btn {
@@ -6840,7 +6874,7 @@ body.menu-open .queue-remove {
   border-radius: 8px;
   padding: 7px 12px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   flex-shrink: 0;
 }
