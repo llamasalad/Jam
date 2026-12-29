@@ -129,9 +129,15 @@ export class PartyRoom extends DurableObject {
   async fetch(request) {
     const url = new URL(request.url);
     const upgradeHeader = request.headers.get("Upgrade") || "";
+    const pathRoom = url.pathname.split("/").filter(Boolean).pop() || "";
+    const rawRoomId = url.searchParams.get("roomId") || pathRoom || "ROOM";
+    const roomId = rawRoomId
+      .toUpperCase()
+      .replace(/[^A-Z0-9]/g, "")
+      .slice(0, 12) || "ROOM";
 
     if (upgradeHeader.toLowerCase() !== "websocket") {
-      const state = await this.ensureLoaded(url.searchParams.get("roomId") || "");
+      const state = await this.ensureLoaded(roomId);
       return new Response(
         JSON.stringify({
           roomId: state.roomId,
@@ -142,10 +148,6 @@ export class PartyRoom extends DurableObject {
       );
     }
 
-    const roomId = (url.searchParams.get("roomId") || "ROOM")
-      .toUpperCase()
-      .replace(/[^A-Z0-9]/g, "")
-      .slice(0, 12) || "ROOM";
     const name = sanitizeName(url.searchParams.get("name"));
     const platform = (url.searchParams.get("platform") || "web").toLowerCase() === "ios" ? "ios" : "web";
     const peerId = crypto.randomUUID().slice(0, 12);
@@ -429,8 +431,6 @@ export default {
     }
 
     const stub = env.PARTY_ROOM.get(env.PARTY_ROOM.idFromName(roomId));
-    const forwardUrl = new URL(request.url);
-    forwardUrl.searchParams.set("roomId", roomId);
-    return stub.fetch(new Request(forwardUrl.toString(), request));
+    return stub.fetch(request);
   },
 };

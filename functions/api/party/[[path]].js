@@ -42,7 +42,5 @@ export async function onRequest(context) {
   }
 
   const stub = env.PARTY_ROOM.get(env.PARTY_ROOM.idFromName(roomId));
-  const forwardUrl = new URL(request.url);
-  forwardUrl.searchParams.set("roomId", roomId);
-  return stub.fetch(new Request(forwardUrl.toString(), request));
+  return stub.fetch(request);
 }

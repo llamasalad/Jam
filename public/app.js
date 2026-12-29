@@ -11888,7 +11888,8 @@ const jamParty = (() => {
             }
         };
 
-        ws.onclose = () => {
+        ws.onclose = (ev) => {
+            const wasConnected = connected;
             connected = false;
             clearInterval(pingTimer);
             clearInterval(driftTimer);
@@ -11898,6 +11899,20 @@ const jamParty = (() => {
             if (manualLeave || !roomId) {
                 renderUI();
                 return;
+            }
+            if (!wasConnected && reconnectAttempt === 0) {
+                const probeRoom = roomId;
+                fetch(`/api/party/${encodeURIComponent(probeRoom)}`, { headers: hdrs() })
+                    .then(async (res) => {
+                        const body = await res.text().catch(() => '');
+                        console.warn(`[Party] WS closed (code ${ev?.code || 0}). HTTP probe ${res.status}:`, body);
+                        if (!connected && roomId === probeRoom && pingLabel) {
+                            pingLabel.textContent = res.ok
+                                ? `WS upgrade failed (${ev?.code || 1006}) — retrying…`
+                                : `HTTP ${res.status} — retrying…`;
+                        }
+                    })
+                    .catch((err) => console.warn('[Party] Probe failed:', err));
             }
             renderUI();
             const delay = Math.min(8000, 1000 * Math.pow(2, reconnectAttempt++));
