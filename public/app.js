@@ -287,10 +287,49 @@ function updatePlayerMetadata(t) {
     renderArtistAlbumSub(mobArtist, t, 'player');
 }
 
+function getWebLyricsStatusContainers() {
+    return [
+        document.getElementById('exp-desktop-lyrics-scroll'),
+        document.getElementById('exp-lyrics-card-scroll'),
+        document.getElementById('vert-lyrics-scroll')
+    ].filter(Boolean);
+}
+
+function clearLyricsStatusOverlay() {
+    getWebLyricsStatusContainers().forEach(container => {
+        container.classList.remove('lyrics-has-status');
+        const overlay = container.querySelector('.lyrics-status-overlay');
+        if (overlay) overlay.remove();
+    });
+}
+
+function showLyricsStatusOverlay(msg) {
+    const text = (msg || '').trim();
+    if (!text) {
+        clearLyricsStatusOverlay();
+        return;
+    }
+    getWebLyricsStatusContainers().forEach(container => {
+        container.classList.add('lyrics-has-status');
+        let overlay = container.querySelector('.lyrics-status-overlay');
+        if (!overlay) {
+            overlay = document.createElement('div');
+            overlay.className = 'lyrics-status-overlay';
+            container.appendChild(overlay);
+        }
+        overlay.textContent = text;
+    });
+}
+
 function setLyricsMessage(msg, curMsg) {
     const scrollEl = document.getElementById('lyrics-scroll');
     const msgHtml = `<div style="height:100%;display:flex;align-items:center;justify-content:center;padding:24px 14px;text-align:center;color:var(--muted);font-size:12px">${msg}</div>`;
     if (scrollEl) scrollEl.innerHTML = msgHtml;
+    if (curMsg === '\u2026') {
+        clearLyricsStatusOverlay();
+    } else {
+        showLyricsStatusOverlay(msg);
+    }
     if (curMsg !== undefined) {
         if (expLyricCur) {
             if (curMsg === '\u2026') {
@@ -1317,6 +1356,84 @@ function switchTab(name) {
 document.querySelectorAll('.tab').forEach(tab => { tab.onclick = () => switchTab(tab.dataset.tab); });
 document.querySelectorAll('.sidebar-item[data-tab]').forEach(item => { item.onclick = () => switchTab(item.dataset.tab); });
 document.querySelectorAll('.dock-item[data-tab]').forEach(item => { item.onclick = () => switchTab(item.dataset.tab); });
+
+const sidebarLogo = document.querySelector('.sidebar-logo');
+if (sidebarLogo) {
+    let logoHueCur = 0;
+    let logoHueStart = 0;
+    let logoHueTarget = 0;
+    let logoFlowCur = 0;
+    let logoFlowStart = 0;
+    let logoFlowTarget = 0;
+    let logoStartTime = 0;
+    let logoDuration = 8000;
+    let logoRaf = null;
+    let logoPopSpring = null;
+
+    const tickLogoHue = (now) => {
+        const elapsed = now - logoStartTime;
+        const t = Math.min(1, elapsed / logoDuration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        logoHueCur = logoHueStart + (logoHueTarget - logoHueStart) * eased;
+        logoFlowCur = logoFlowStart + (logoFlowTarget - logoFlowStart) * eased;
+
+        if (t >= 1) {
+            logoHueCur = 0;
+            logoHueTarget = 0;
+            logoFlowCur = 0;
+            logoFlowTarget = 0;
+            logoRaf = null;
+            sidebarLogo.style.removeProperty('--logo-hue');
+            sidebarLogo.style.removeProperty('--logo-bg-pos');
+            sidebarLogo.style.removeProperty('--logo-irid-opacity');
+            sidebarLogo.style.removeProperty('--logo-base-pct');
+            return;
+        }
+
+        let iridOpacity = 1;
+        if (t < 0.06) {
+            iridOpacity = t / 0.06;
+        } else if (t > 0.82) {
+            iridOpacity = Math.max(0, 1 - (t - 0.82) / 0.18);
+        }
+        const smoothOpacity = iridOpacity * iridOpacity * (3 - 2 * iridOpacity);
+        const basePct = Math.round((1 - smoothOpacity) * 100);
+        const bgX = 50 + Math.sin(logoFlowCur) * 50;
+        const bgY = 50 + Math.cos(logoFlowCur * 0.75) * 50;
+
+        sidebarLogo.style.setProperty('--logo-hue', `${logoHueCur.toFixed(1)}deg`);
+        sidebarLogo.style.setProperty('--logo-bg-pos', `${bgX.toFixed(1)}% ${bgY.toFixed(1)}%`);
+        sidebarLogo.style.setProperty('--logo-irid-opacity', smoothOpacity.toFixed(3));
+        sidebarLogo.style.setProperty('--logo-base-pct', `${basePct}%`);
+        logoRaf = requestAnimationFrame(tickLogoHue);
+    };
+
+    sidebarLogo.addEventListener('click', () => {
+        if (!logoPopSpring) {
+            logoPopSpring = new JamSpring(1, (s) => {
+                sidebarLogo.style.transform = Math.abs(s - 1) < 0.0005 ? '' : `scale(${s.toFixed(4)})`;
+            }, { visualDuration: 0.24, bounce: 0.35 });
+        }
+
+        triggerHaptic('IMPACT_LIGHT');
+        if (reducedMotionQuery.matches) return;
+
+        logoPopSpring.jump(0.92);
+        logoPopSpring.set(1);
+
+        logoHueStart = logoHueCur;
+        logoFlowStart = logoFlowCur;
+        const baseHueTarget = logoRaf ? Math.ceil(logoHueCur / 360) * 360 : 0;
+        logoHueTarget = baseHueTarget + 1080;
+        logoFlowTarget = logoFlowCur + Math.PI * 5;
+        logoStartTime = performance.now();
+        logoDuration = 8000;
+
+        if (!logoRaf) {
+            logoRaf = requestAnimationFrame(tickLogoHue);
+        }
+    });
+}
 
 window.onNativeTabSelected = function (tabName) {
     if (tabName === 'search') {
@@ -4006,6 +4123,43 @@ document.querySelectorAll('.catalog-seg-btn').forEach(btn => {
     };
 });
 
+const catalogRefreshBtn = document.getElementById('catalog-refresh-btn');
+if (catalogRefreshBtn) {
+    let catalogRefreshing = false;
+    catalogRefreshBtn.onclick = async (e) => {
+        e.stopPropagation();
+        if (catalogRefreshing) return;
+        catalogRefreshing = true;
+        triggerHaptic('IMPACT_LIGHT');
+        catalogRefreshBtn.classList.add('is-refreshing');
+        try {
+            const freshTracks = await Navidrome.getTracks(true);
+            tracks = freshTracks;
+            trackMap.clear();
+            libraryTrackIds.clear();
+            for (const t of tracks) {
+                trackMap.set(t.id, t);
+                libraryTrackIds.add(String(t.id));
+            }
+            libraryCardsBuilt = false;
+            await Promise.all([
+                loadPlaylists(),
+                Navidrome.getRecentlyAdded(true).catch(() => [])
+            ]);
+            renderLibraryCards();
+            applyFilter();
+            renderCatalogView();
+            showToast('Library refreshed');
+        } catch (err) {
+            console.error('Failed to refresh library:', err);
+            showToast('Failed to refresh library');
+        } finally {
+            catalogRefreshing = false;
+            catalogRefreshBtn.classList.remove('is-refreshing');
+        }
+    };
+}
+
 const catalogSortBtn = document.getElementById('catalog-sort-btn');
 const catalogSortMenu = document.getElementById('catalog-sort-menu');
 if (catalogSortBtn && catalogSortMenu) {
@@ -6573,10 +6727,12 @@ function showToast(msg, options = {}) {
     label.className = 'toast-item-text';
     label.textContent = text;
 
-    const dot = document.createElement('span');
-    dot.className = 'toast-item-dot';
+    const check = document.createElement('span');
+    check.className = 'toast-item-check';
+    check.setAttribute('aria-hidden', 'true');
+    check.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>';
 
-    el.append(label, dot);
+    el.append(label, check);
     stack.appendChild(el);
 
     let curY = reducedMotionQuery.matches ? 0 : 26;
@@ -9100,9 +9256,12 @@ function loadAmLyricsForTrack(t) {
             am.query = '';
             am.duration = -1;
             am.ttml = '';
+            clearAmElement(am, false);
         });
         return;
     }
+
+    clearLyricsStatusOverlay();
 
     const title = (t.title || '').trim();
     const artist = (t.artist || '').trim();
@@ -9199,6 +9358,7 @@ function clearAmElement(am, stillLoading = false) {
 
 function syncAmElementToSource(am, src) {
     if (!am || !src) return;
+    clearLyricsStatusOverlay();
     const sources = [];
     if (currentLyricsSources.word) {
         sources.push({
@@ -9302,6 +9462,7 @@ function applyLyricsSource(type) {
         syncedLyrics = [];
         plainLyrics = '';
         invalidateLyricScrollCache();
+        showLyricsStatusOverlay('Instrumental');
         getLyricScrollEls().forEach(scroll => {
             if (scroll && !scroll.querySelector('am-lyrics')) {
                 scroll.innerHTML = '<div style="height:100%;display:flex;align-items:center;justify-content:center;padding:24px 14px;text-align:center;color:var(--muted);font-size:12px">Instrumental</div>';
@@ -9312,6 +9473,8 @@ function applyLyricsSource(type) {
         updateLyricsHeaderUI();
         return;
     }
+
+    clearLyricsStatusOverlay();
 
     ams.forEach(am => {
         if (amsErrored && !currentLyricsSources.word && am.fetchAbortController) {
@@ -9466,6 +9629,7 @@ function setupAmLyrics() {
                     amsErrored = false;
 
                     if (currentLyricsSources.active === 'word') {
+                        clearLyricsStatusOverlay();
                         if (chosenWord.lines !== lines) {
                             syncAmElementToSource(am, chosenWord);
                         }

@@ -2681,6 +2681,25 @@ img.smart-playlist-cover-img {
   position: relative;
 }
 
+.lyrics-status-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 500;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.lyrics-has-status am-lyrics {
+  visibility: hidden;
+}
+
 am-lyrics {
   display: block;
   width: 100%;
@@ -2864,12 +2883,24 @@ am-lyrics {
   white-space: nowrap;
 }
 
-.toast-item-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
+.toast-item-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
   flex-shrink: 0;
+}
+
+.toast-item-check svg path {
+  stroke-dasharray: 24;
+  stroke-dashoffset: 24;
+  animation: toast-check-draw 0.28s cubic-bezier(0.22, 1, 0.36, 1) 0.06s forwards;
+}
+
+@keyframes toast-check-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 
 .toast-item.clickable {
@@ -2918,6 +2949,11 @@ am-lyrics {
   .modal-overlay,
   .toast-item {
     transition: none;
+  }
+
+  .toast-item-check svg path {
+    animation: none;
+    stroke-dashoffset: 0;
   }
 }
 
@@ -3939,10 +3975,44 @@ body.menu-open .queue-remove {
   }
 
   .sidebar-logo {
+    position: relative;
     font-size: 50px;
     padding: 10px;
-    color: var(--text);
+    color: color-mix(in srgb, var(--text) var(--logo-base-pct, 100%), transparent);
     font-family: begav;
+    cursor: pointer;
+    width: fit-content;
+    transform-origin: left center;
+    will-change: transform;
+  }
+
+  .sidebar-logo::after {
+    content: attr(data-text);
+    position: absolute;
+    inset: 0;
+    padding: inherit;
+    font: inherit;
+    letter-spacing: inherit;
+    line-height: inherit;
+    pointer-events: none;
+    background-image: linear-gradient(
+      125deg,
+      #ff4fd8 0%,
+      #a855f7 18%,
+      #5eead4 36%,
+      #4ade80 50%,
+      #ff5e7e 68%,
+      #f472b6 84%,
+      #ff4fd8 100%
+    );
+    background-size: 260% 260%;
+    background-position: var(--logo-bg-pos, 0% 50%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    filter: hue-rotate(var(--logo-hue, 0deg)) saturate(1.18);
+    opacity: var(--logo-irid-opacity, 0);
+    will-change: opacity, filter, background-position;
   }
 
   .sidebar-nav {
@@ -6104,6 +6174,46 @@ body.menu-open .queue-remove {
   font-size: 13px;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
+}
+
+.catalog-subbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.catalog-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  border-radius: var(--radius);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+.catalog-refresh-btn:hover {
+  background: var(--surface3);
+}
+
+.catalog-refresh-btn.is-refreshing {
+  opacity: 0.7;
+  pointer-events: none;
+}
+
+.catalog-refresh-btn.is-refreshing svg {
+  animation: catalog-refresh-spin 0.8s linear infinite;
+}
+
+@keyframes catalog-refresh-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .catalog-sort-wrap {
