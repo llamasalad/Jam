@@ -43,6 +43,10 @@ export async function onRequest(context) {
 
   const response = await next();
 
+  if (response.status === 101 || response.webSocket) {
+    return response;
+  }
+
   const newResponse = new Response(response.body, {
     status: response.status,
     statusText: response.statusText,

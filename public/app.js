@@ -144,11 +144,18 @@ function setTokenCookie(t) {
     if (t) document.cookie = `music_token=${encodeURIComponent(t)}; path=/; max-age=31536000; SameSite=Lax; Secure`;
 }
 
-const saveQueueState = debounce(() => {
+const _saveQueueStateLocal = debounce(() => {
     localStorage.setItem('music_queue', JSON.stringify(queue.map(x => x.id)));
     localStorage.setItem('music_qidx', qIdx);
     if (audio?.src) schedulePreloadNext();
 }, 300);
+
+function saveQueueState() {
+    _saveQueueStateLocal();
+    if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        jamParty.scheduleQueueBroadcast('queue_update');
+    }
+}
 
 function renderArtistAlbumSub(parentEl, t, viewType) {
     if (!parentEl) return;
@@ -212,6 +219,13 @@ function renderArtistAlbumSub(parentEl, t, viewType) {
             };
         }
         targetEl.appendChild(albumSpan);
+    }
+
+    if (viewType === 'queue' && typeof jamParty !== 'undefined' && jamParty.isConnected() && t.addedBy) {
+        const bySpan = document.createElement('span');
+        bySpan.className = 'queue-added-by';
+        bySpan.textContent = `\u00B7 ${t.addedBy}`;
+        targetEl.appendChild(bySpan);
     }
 }
 
@@ -642,6 +656,7 @@ class WebDualAudioShim {
             this._activeUrl = val;
             this._standbyUrl = '';
             try { this._active.currentTime = 0; } catch (_) { }
+            try { this._active.playbackRate = 1; } catch (_) { }
             if (this._active.readyState >= 1) {
                 setTimeout(() => {
                     this.dispatchEvent('loadedmetadata');
@@ -651,6 +666,7 @@ class WebDualAudioShim {
             return;
         }
         this._activeUrl = val;
+        try { this._active.playbackRate = 1; } catch (_) { }
         this._active.src = val;
     }
 
@@ -687,6 +703,11 @@ class WebDualAudioShim {
     set volume(val) {
         this._elA.volume = val;
         this._elB.volume = val;
+    }
+    get playbackRate() { return this._active.playbackRate; }
+    set playbackRate(val) {
+        const rate = (typeof val === 'number' && isFinite(val) && val > 0) ? val : 1;
+        this._active.playbackRate = rate;
     }
 
     addEventListener(event, callback, options) {
@@ -7149,6 +7170,9 @@ function play(t, explicitIdx) {
     localStorage.setItem('music_last', JSON.stringify({ id: t.id, title: t.title, artist: t.artist, album: t.album, duration: t.duration, suffix: t.suffix || 'flac', replayGain: t.replayGain || null }));
     if (typeof window._refreshRecentlyPlayedSection === 'function') window._refreshRecentlyPlayedSection();
     saveQueueState();
+    if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        jamParty.sendState('track_change', { position: 0, isPlaying: true });
+    }
     loadLyrics(t);
     updateExpandedNowPlaying(t);
     updateAdaptiveBackground();
@@ -7675,6 +7699,9 @@ function setupSeekBar(el) {
         if (timeCur) timeCur.textContent = fmt(v);
         if (expTimeCur) expTimeCur.textContent = fmt(v);
         if (vertTimeCur) vertTimeCur.textContent = fmt(v);
+        if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+            jamParty.sendScrubPreview(v);
+        }
     };
 
     el.onchange = () => {
@@ -7691,6 +7718,9 @@ function setupSeekBar(el) {
             persistPlaybackPosition(true, target);
             updateSyncedLyricsState(true, target);
             syncAmLyricsTime(target);
+            if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+                jamParty.sendSeek(target, !audio.paused);
+            }
         }
         userPct = null;
     };
@@ -8071,6 +8101,9 @@ function togglePlayPause() {
     }
     if (!audio.paused) {
         audio.pause();
+        if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+            jamParty.sendPause(audio.currentTime || 0);
+        }
         return;
     }
     audio._isRestoreInit = false;
@@ -8085,6 +8118,9 @@ function togglePlayPause() {
         }
     }
     const playPromise = audio.play();
+    if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        jamParty.sendPlay(audio.currentTime || 0);
+    }
     if (playPromise && typeof playPromise.catch === 'function') {
         playPromise.catch(err => {
             if (err && err.name === 'AbortError') return;
@@ -8181,6 +8217,9 @@ if (btnRepeat) {
         localStorage.setItem('music_repeat', repeatMode);
         applyRepeat();
         if (audio?.src) preloadNextTrack();
+        if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+            jamParty.sendState('repeat_change');
+        }
     };
 }
 if (expRepeat) expRepeat.onclick = () => btnRepeat && btnRepeat.onclick();
@@ -8188,6 +8227,10 @@ if (vertRepeat) vertRepeat.onclick = () => btnRepeat && btnRepeat.onclick();
 
 function nextTrack(isAuto = false) {
     if (!queue.length) return;
+    if (isAuto && typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+        jamParty.sendTrackEnded();
+        return;
+    }
     if (isAuto && qIdx >= 0 && queue[qIdx]) {
         const finishedTrack = queue[qIdx];
         if (repeatMode === 'one') {
@@ -8226,10 +8269,18 @@ function prevTrack(force = false) {
     if (!queue.length) return;
     if (!force && audio && audio.currentTime > 3) {
         audio.currentTime = 0;
+        if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+            jamParty.sendSeek(0, !audio.paused);
+        }
         return;
     }
     if (repeatMode === 'off' && qIdx === 0) {
-        if (audio) audio.currentTime = 0;
+        if (audio) {
+            audio.currentTime = 0;
+            if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+                jamParty.sendSeek(0, !audio.paused);
+            }
+        }
         return;
     }
     qIdx = (qIdx - 1 + queue.length) % queue.length;
@@ -9586,6 +9637,9 @@ function setupAmLyrics() {
                 syncAmLyricsTime(sec);
                 updateSyncedLyricsState(true, sec);
                 seeking = false;
+                if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) {
+                    jamParty.sendSeek(sec, !audio.paused);
+                }
             }
         });
 
@@ -10393,7 +10447,7 @@ function renderSyncedLyrics() {
             div.className = 'lyric-line';
             div.textContent = l.text || '\u00b7';
             div.dataset.idx = j;
-            div.onclick = (function (t) { return function () { if (audio) { seeking = true; audio.currentTime = t; updateSyncedLyricsState(true, t); syncAmLyricsTime(t); } }; })(l.time);
+            div.onclick = (function (t) { return function () { if (audio) { seeking = true; audio.currentTime = t; updateSyncedLyricsState(true, t); syncAmLyricsTime(t); seeking = false; if (typeof jamParty !== 'undefined' && jamParty.isConnected() && !jamParty.isApplyingRemote) jamParty.sendSeek(t, !audio.paused); } }; })(l.time);
             scroll.appendChild(div);
         }
     }
@@ -10552,7 +10606,8 @@ if (audio) {
     audio.addEventListener('timeupdate', () => {
         persistPlaybackPosition(false);
         const d = getRealDuration();
-        if (!seeking && d) {
+        const remoteScrubbing = typeof jamParty !== 'undefined' && jamParty.isRemoteScrubbing();
+        if (!seeking && !remoteScrubbing && d) {
             if (timeCur) timeCur.textContent = fmt(audio.currentTime);
             if (expTimeCur) expTimeCur.textContent = fmt(audio.currentTime);
             if (vertTimeCur) vertTimeCur.textContent = fmt(audio.currentTime);
@@ -10575,7 +10630,8 @@ if (audio) {
         if (timestamp - _lastRafTime >= 33) {
             _lastRafTime = timestamp;
             const d = getRealDuration();
-            if (!seeking && d && !audio.paused) {
+            const remoteScrubbing = typeof jamParty !== 'undefined' && jamParty.isRemoteScrubbing();
+            if (!seeking && !remoteScrubbing && d && !audio.paused) {
                 const pct = (audio.currentTime / d) * 100;
                 if (progress) progress.value = pct;
                 if (expProgress) expProgress.value = pct;
@@ -10854,6 +10910,7 @@ async function init() {
 
     await Promise.all([loadTracks(), loadPlaylists(), loadCanvasMap()]);
     refreshWishlistCache();
+    if (typeof jamParty !== 'undefined') jamParty.checkInviteFromUrl();
 
     const userStartedPlaybackDuringInit = !!_activelyPlayingTrackId || (audio && !audio.paused);
 
@@ -11284,5 +11341,778 @@ window.openSmartPlaylistById = function (playlistId) {
 window.refreshPlaylistsFromNative = function () {
     loadPlaylists();
 };
+
+// ============================================================
+// Listening Party (Cloudflare Durable Object WebSocket Sync)
+// ============================================================
+const jamParty = (() => {
+    const STORAGE_NAME_KEY = 'jam_party_name';
+
+    const modalEl = document.getElementById('modal-party');
+    const closeBtn = document.getElementById('party-modal-close');
+    const sidebarPartyItem = document.getElementById('sidebar-party-item');
+    const sidebarPartyBadge = document.getElementById('sidebar-party-badge');
+    const mobilePartyBtn = document.getElementById('mobile-party-btn');
+    const mobilePartyDot = document.getElementById('mobile-party-dot');
+
+    const setupView = document.getElementById('party-setup-view');
+    const activeView = document.getElementById('party-active-view');
+    const statusBadge = document.getElementById('party-status-badge');
+    const nameInput = document.getElementById('party-name-input');
+    const createBtn = document.getElementById('party-create-btn');
+    const codeInput = document.getElementById('party-code-input');
+    const joinBtn = document.getElementById('party-join-btn');
+    const errorEl = document.getElementById('party-error-msg');
+
+    const codeDisplay = document.getElementById('party-code-display');
+    const copyLinkBtn = document.getElementById('party-copy-link-btn');
+    const pingLabel = document.getElementById('party-ping-label');
+    const memberCountEl = document.getElementById('party-member-count');
+    const membersListEl = document.getElementById('party-members-list');
+    const syncBtn = document.getElementById('party-sync-btn');
+    const leaveBtn = document.getElementById('party-leave-btn');
+    const scrubPill = document.getElementById('party-scrub-pill');
+
+    let ws = null;
+    let roomId = '';
+    let peerId = '';
+    let displayName = localStorage.getItem(STORAGE_NAME_KEY) || '';
+    let connected = false;
+    let manualLeave = false;
+    let seedOnConnect = false;
+    let reconnectAttempt = 0;
+    let reconnectTimer = null;
+    let pingTimer = null;
+    let driftTimer = null;
+    let queueBroadcastTimer = null;
+    let lastScrubSentAt = 0;
+    let pendingScrubPos = null;
+    let scrubThrottleTimer = null;
+    let remoteScrubUntil = 0;
+    let scrubPillHideTimer = null;
+    let clockOffsetMs = 0;
+    let bestRttMs = Infinity;
+    let lastRttMs = null;
+    let members = [];
+    let roomState = null;
+    let stateVersion = 0;
+    let isApplyingRemote = false;
+
+    function getCleanName() {
+        const raw = (nameInput ? nameInput.value : displayName) || displayName || '';
+        const clean = raw.trim().replace(/\s+/g, ' ').slice(0, 28);
+        return clean || 'Listener';
+    }
+
+    function saveName(val) {
+        displayName = (val || '').trim().replace(/\s+/g, ' ').slice(0, 28);
+        if (displayName) localStorage.setItem(STORAGE_NAME_KEY, displayName);
+    }
+
+    function setError(msg) {
+        if (!errorEl) return;
+        if (!msg) {
+            errorEl.style.display = 'none';
+            errorEl.textContent = '';
+        } else {
+            errorEl.style.display = 'block';
+            errorEl.textContent = msg;
+        }
+    }
+
+    function serializeQueueForParty() {
+        const actor = getCleanName();
+        return (queue || []).slice(0, 500).map(t => {
+            if (!t) return null;
+            const out = {
+                id: String(t.id),
+                title: t.title || 'Unknown',
+                artist: t.artist || '',
+                album: t.album || '',
+                duration: Number(t.duration) || 0
+            };
+            if (t.suffix) out.suffix = t.suffix;
+            if (t.coverUrl) out.coverUrl = t.coverUrl;
+            if (t.streamUrl) out.streamUrl = t.streamUrl;
+            out.addedBy = t.addedBy || actor;
+            return out;
+        }).filter(Boolean);
+    }
+
+    function hydrateQueueFromParty(rawQueue) {
+        if (!Array.isArray(rawQueue)) return [];
+        return rawQueue.map(pt => {
+            if (!pt || !pt.id) return null;
+            const local = trackMap.get(pt.id);
+            if (local) {
+                return { ...local, addedBy: pt.addedBy || '' };
+            }
+            const fallback = {
+                id: pt.id,
+                title: pt.title || 'Unknown',
+                artist: pt.artist || '',
+                album: pt.album || '',
+                duration: Number(pt.duration) || 0,
+                suffix: pt.suffix || 'flac',
+                coverUrl: pt.coverUrl || '',
+                streamUrl: pt.streamUrl || '',
+                addedBy: pt.addedBy || ''
+            };
+            trackMap.set(fallback.id, fallback);
+            return fallback;
+        }).filter(Boolean);
+    }
+
+    function computeExpectedPosition(st) {
+        if (!st) return 0;
+        let pos = Number(st.position) || 0;
+        if (st.isPlaying) {
+            const serverNow = Date.now() + clockOffsetMs;
+            const elapsed = Math.max(0, (serverNow - (st.updatedAt || serverNow)) / 1000);
+            pos += elapsed;
+        }
+        const active = st.qIdx >= 0 && st.queue && st.queue[st.qIdx] ? st.queue[st.qIdx] : null;
+        const dur = (audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : (active?.duration || 0);
+        if (dur > 0) pos = Math.min(pos, Math.max(0, dur - 0.1));
+        return Math.max(0, pos);
+    }
+
+    function sendRaw(payload) {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+        try {
+            ws.send(JSON.stringify(payload));
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function sendClockBurst() {
+        bestRttMs = Infinity;
+        for (let i = 0; i < 3; i++) {
+            setTimeout(() => {
+                sendRaw({ type: 'ping', clientTime: Date.now() });
+            }, i * 150);
+        }
+    }
+
+    function hideScrubPill() {
+        remoteScrubUntil = 0;
+        clearTimeout(scrubPillHideTimer);
+        if (scrubPill) scrubPill.classList.remove('visible');
+    }
+
+    function showRemoteScrubPreview(name, position) {
+        remoteScrubUntil = Date.now() + 900;
+        const d = (audio && isFinite(audio.duration) && audio.duration > 0) ? audio.duration : getRealDuration();
+        if (d > 0) {
+            const pct = Math.max(0, Math.min(100, (position / d) * 100));
+            if (progress) progress.value = pct;
+            if (expProgress) expProgress.value = pct;
+            if (vertProgress) vertProgress.value = pct;
+        }
+        if (timeCur) timeCur.textContent = fmt(position);
+        if (expTimeCur) expTimeCur.textContent = fmt(position);
+        if (vertTimeCur) vertTimeCur.textContent = fmt(position);
+
+        if (scrubPill) {
+            scrubPill.textContent = `${name || 'Listener'} is scrubbing · ${fmt(position)}`;
+            scrubPill.classList.add('visible');
+            clearTimeout(scrubPillHideTimer);
+            scrubPillHideTimer = setTimeout(() => {
+                scrubPill.classList.remove('visible');
+            }, 950);
+        }
+    }
+
+    function renderUI() {
+        const inRoom = !!roomId;
+        if (setupView) setupView.style.display = inRoom ? 'none' : 'flex';
+        if (activeView) activeView.style.display = inRoom ? 'flex' : 'none';
+        if (statusBadge) {
+            statusBadge.style.display = inRoom ? 'inline-flex' : 'none';
+            statusBadge.textContent = connected ? 'LIVE' : 'RECONNECTING';
+        }
+        if (codeDisplay) codeDisplay.textContent = roomId || '------';
+        if (pingLabel) {
+            if (!connected) pingLabel.textContent = 'Reconnecting…';
+            else if (lastRttMs != null) pingLabel.textContent = `Connected · ${Math.round(lastRttMs)}ms`;
+            else pingLabel.textContent = 'Connected';
+        }
+        if (memberCountEl) memberCountEl.textContent = String(members.length);
+        if (membersListEl) {
+            membersListEl.innerHTML = '';
+            members.forEach(m => {
+                const row = document.createElement('div');
+                row.className = 'party-member-row';
+                const isMe = m.id === peerId;
+                row.innerHTML = `
+                    <div class="party-member-left">
+                        <span class="party-member-dot"></span>
+                        <span class="party-member-name">${escHtml(m.name || 'Listener')}${isMe ? ' (You)' : ''}</span>
+                    </div>
+                    <span class="party-member-tag">${m.platform === 'ios' ? 'iOS' : 'Web'}</span>
+                `;
+                membersListEl.appendChild(row);
+            });
+        }
+
+        if (sidebarPartyBadge) {
+            if (inRoom) {
+                sidebarPartyBadge.style.display = 'inline-flex';
+                sidebarPartyBadge.textContent = `${roomId} · ${Math.max(1, members.length)}`;
+            } else {
+                sidebarPartyBadge.style.display = 'none';
+                sidebarPartyBadge.textContent = '';
+            }
+        }
+        if (mobilePartyBtn) mobilePartyBtn.classList.toggle('party-active', inRoom);
+        if (mobilePartyDot) mobilePartyDot.style.display = inRoom ? 'block' : 'none';
+    }
+
+    function attemptPlayWithAutoplayFallback() {
+        if (!audio) return;
+        const p = audio.play();
+        if (p && typeof p.catch === 'function') {
+            p.catch(err => {
+                if (err && err.name === 'AbortError') return;
+                if (err && err.name === 'NotAllowedError') {
+                    showToast('Tap to sync party audio', {
+                        id: 'party-autoplay',
+                        persistent: true,
+                        clickable: true,
+                        onClick: () => {
+                            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+                            forceResync();
+                        }
+                    });
+                }
+            });
+        }
+    }
+
+    function seekAudioCleanly(targetPos) {
+        if (!audio) return;
+        const safePos = Math.max(0, Number(targetPos) || 0);
+        try { audio.playbackRate = 1; } catch (_) { }
+        if (audio.readyState >= 1) {
+            try { audio.currentTime = safePos; } catch (_) { }
+            const d = getRealDuration();
+            if (d > 0) {
+                const pct = Math.max(0, Math.min(100, (safePos / d) * 100));
+                if (progress) progress.value = pct;
+                if (expProgress) expProgress.value = pct;
+                if (vertProgress) vertProgress.value = pct;
+            }
+            if (timeCur) timeCur.textContent = fmt(safePos);
+            if (expTimeCur) expTimeCur.textContent = fmt(safePos);
+            if (vertTimeCur) vertTimeCur.textContent = fmt(safePos);
+            updateSyncedLyricsState(true, safePos);
+            syncAmLyricsTime(safePos);
+        } else {
+            const onReady = () => {
+                if (!connected || !roomState) return;
+                const livePos = computeExpectedPosition(roomState);
+                try { audio.currentTime = livePos; } catch (_) { }
+                updateSyncedLyricsState(true, livePos);
+                syncAmLyricsTime(livePos);
+                if (roomState.isPlaying && audio.paused) {
+                    attemptPlayWithAutoplayFallback();
+                } else if (!roomState.isPlaying && !audio.paused) {
+                    audio.pause();
+                }
+            };
+            audio.addEventListener('loadedmetadata', onReady, { once: true });
+        }
+    }
+
+    function applyRemoteState(st, meta = {}) {
+        if (!st) return;
+        roomState = st;
+        stateVersion = st.version || stateVersion;
+        hideScrubPill();
+
+        if (meta.originPeerId && meta.originPeerId === peerId && meta.reason !== 'track_ended' && meta.reason !== 'sync_existing') {
+            return;
+        }
+
+        isApplyingRemote = true;
+        try {
+            if (st.repeatMode && st.repeatMode !== repeatMode) {
+                repeatMode = st.repeatMode;
+                applyRepeat();
+            }
+
+            const prevTrackId = (qIdx >= 0 && queue[qIdx]) ? String(queue[qIdx].id) : '';
+            const nextQueue = hydrateQueueFromParty(st.queue || []);
+            const nextIdx = nextQueue.length ? Math.max(0, Math.min(st.qIdx ?? 0, nextQueue.length - 1)) : -1;
+
+            queue = nextQueue;
+            qIdx = nextIdx;
+
+            if (!queue.length || qIdx < 0) {
+                if (audio) {
+                    try { audio.playbackRate = 1; } catch (_) { }
+                    audio.pause();
+                    audio.src = '';
+                }
+                if (player) player.classList.add('hidden');
+                updateDesktopPlayerVisibility();
+                updateActive();
+                renderQueue(true);
+                _saveQueueStateLocal();
+                return;
+            }
+
+            const targetTrack = queue[qIdx];
+            const targetPos = computeExpectedPosition(st);
+            const trackChanged = String(targetTrack.id) !== prevTrackId || !audio?.src;
+
+            if (trackChanged) {
+                if (st.isPlaying) {
+                    play(targetTrack, qIdx);
+                    if (targetPos > 0.35) {
+                        seekAudioCleanly(targetPos);
+                    }
+                } else {
+                    _activelyPlayingTrackId = targetTrack.id;
+                    applyAudioDSP(targetTrack);
+                    setAudioMetadata(targetTrack);
+                    const streamUrl = targetTrack.streamUrl || Navidrome.getStreamUrl(targetTrack.id);
+                    if (audio && streamUrl) {
+                        audio.pause();
+                        audio.src = streamUrl;
+                        audio.load();
+                    }
+                    if (player) { player.classList.remove('hidden'); updatePlayerHeight(); }
+                    updateDesktopPlayerVisibility();
+                    updatePlayerMetadata(targetTrack);
+                    updateHeartUI(targetTrack.starred);
+                    const pt = document.getElementById('player-thumb');
+                    if (pt) { pt.src = FALLBACK; loadCover(targetTrack.id, pt); }
+                    document.title = (targetTrack.title || '?') + ' \u00B7 ' + (targetTrack.artist || '?');
+                    loadLyrics(targetTrack);
+                    updateExpandedNowPlaying(targetTrack);
+                    updateAdaptiveBackground();
+                    updateActive();
+                    renderQueue(true);
+                    seekAudioCleanly(targetPos);
+                }
+            } else {
+                updateActive();
+                renderQueue(true);
+                if (audio) {
+                    const drift = Math.abs(targetPos - (audio.currentTime || 0));
+                    if (meta.reason === 'seek' || drift > 0.45) {
+                        seekAudioCleanly(targetPos);
+                    }
+                    if (st.isPlaying) {
+                        if (audio.paused) attemptPlayWithAutoplayFallback();
+                    } else {
+                        try { audio.playbackRate = 1; } catch (_) { }
+                        if (!audio.paused) audio.pause();
+                    }
+                }
+            }
+            _saveQueueStateLocal();
+        } finally {
+            isApplyingRemote = false;
+        }
+    }
+
+    function runDriftCheck() {
+        if (!connected || !roomState || !roomState.isPlaying || !audio) return;
+        if (seeking || Date.now() < remoteScrubUntil || _trackTransition) return;
+        if (audio.paused || audio.readyState < 2) return;
+        const expected = computeExpectedPosition(roomState);
+        const drift = expected - (audio.currentTime || 0);
+        const absDrift = Math.abs(drift);
+        if (absDrift < 0.08) {
+            if (audio.playbackRate !== 1) audio.playbackRate = 1;
+        } else if (absDrift <= 0.50) {
+            audio.playbackRate = drift > 0 ? 1.04 : 0.96;
+        } else {
+            seekAudioCleanly(expected);
+        }
+    }
+
+    function forceResync() {
+        if (!connected || !roomState) return;
+        sendClockBurst();
+        applyRemoteState(roomState, { originPeerId: 'server', reason: 'seek' });
+        showToast('Synced with party');
+    }
+
+    function clearTimers() {
+        clearTimeout(reconnectTimer);
+        clearInterval(pingTimer);
+        clearInterval(driftTimer);
+        clearTimeout(queueBroadcastTimer);
+        clearTimeout(scrubThrottleTimer);
+        reconnectTimer = null;
+        pingTimer = null;
+        driftTimer = null;
+        queueBroadcastTimer = null;
+        scrubThrottleTimer = null;
+    }
+
+    function connect(targetRoomId, shouldSeed = false) {
+        const cleanCode = String(targetRoomId || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+        if (cleanCode.length < 4) {
+            setError('Enter a valid room code (at least 4 characters).');
+            return;
+        }
+        setError('');
+        saveName(getCleanName());
+        if (ws) {
+            manualLeave = true;
+            try { ws.close(); } catch (_) { }
+            ws = null;
+        }
+        clearTimers();
+
+        roomId = cleanCode;
+        manualLeave = false;
+        seedOnConnect = shouldSeed;
+        connected = false;
+        renderUI();
+
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const qs = new URLSearchParams({
+            name: getCleanName(),
+            platform: 'web',
+            token: token || ''
+        });
+        const wsUrl = `${proto}//${location.host}/api/party/${encodeURIComponent(roomId)}?${qs.toString()}`;
+
+        try {
+            ws = new WebSocket(wsUrl);
+        } catch (err) {
+            setError('Could not connect to Listening Party.');
+            roomId = '';
+            renderUI();
+            return;
+        }
+
+        ws.onopen = () => {
+            connected = true;
+            reconnectAttempt = 0;
+            setError('');
+            sendClockBurst();
+            clearInterval(pingTimer);
+            pingTimer = setInterval(() => {
+                sendRaw({ type: 'ping', clientTime: Date.now() });
+            }, 15000);
+            clearInterval(driftTimer);
+            driftTimer = setInterval(runDriftCheck, 1200);
+            renderUI();
+        };
+
+        ws.onmessage = (evt) => {
+            let msg;
+            try { msg = JSON.parse(evt.data); } catch (_) { return; }
+            if (!msg || !msg.type) return;
+
+            if (msg.type === 'pong') {
+                const now = Date.now();
+                const rtt = Math.max(0, now - (msg.clientTime || now));
+                lastRttMs = rtt;
+                const sampleOffset = (msg.serverTime || now) - (msg.clientTime + rtt / 2);
+                if (rtt <= bestRttMs || bestRttMs === Infinity) {
+                    bestRttMs = rtt;
+                    clockOffsetMs = sampleOffset;
+                } else {
+                    clockOffsetMs = clockOffsetMs * 0.8 + sampleOffset * 0.2;
+                }
+                renderUI();
+                return;
+            }
+
+            if (msg.type === 'welcome') {
+                peerId = msg.peerId || '';
+                members = Array.isArray(msg.members) ? msg.members : [];
+                roomState = msg.state || null;
+                stateVersion = roomState?.version || 0;
+                if (msg.serverTime) {
+                    clockOffsetMs = msg.serverTime - Date.now();
+                }
+                renderUI();
+
+                if (seedOnConnect && (!roomState || !roomState.queue || roomState.queue.length === 0) && queue.length > 0) {
+                    seedOnConnect = false;
+                    sendRaw({
+                        type: 'sync_state',
+                        seedIfEmpty: true,
+                        queue: serializeQueueForParty(),
+                        qIdx,
+                        isPlaying: !!(audio && !audio.paused),
+                        position: audio ? (audio.currentTime || 0) : 0,
+                        repeatMode,
+                        reason: 'seed'
+                    });
+                } else {
+                    seedOnConnect = false;
+                    if (roomState && roomState.queue && roomState.queue.length > 0) {
+                        applyRemoteState(roomState, { originPeerId: 'server', reason: 'welcome' });
+                    }
+                }
+                showToast(`Joined party ${roomId}`);
+                return;
+            }
+
+            if (msg.type === 'members') {
+                members = Array.isArray(msg.members) ? msg.members : members;
+                renderUI();
+                if (msg.peerId && msg.peerId !== peerId) {
+                    if (msg.event === 'join') showToast(`${msg.peerName || 'Listener'} joined the party`);
+                    else if (msg.event === 'leave') showToast(`${msg.peerName || 'Listener'} left the party`);
+                }
+                return;
+            }
+
+            if (msg.type === 'scrub_preview') {
+                if (msg.peerId !== peerId) {
+                    showRemoteScrubPreview(msg.name, msg.position);
+                }
+                return;
+            }
+
+            if (msg.type === 'state') {
+                if (Array.isArray(msg.members)) members = msg.members;
+                renderUI();
+                applyRemoteState(msg.state, {
+                    originPeerId: msg.originPeerId,
+                    reason: msg.reason,
+                    actorName: msg.actorName
+                });
+            }
+        };
+
+        ws.onclose = () => {
+            connected = false;
+            clearInterval(pingTimer);
+            clearInterval(driftTimer);
+            if (audio) {
+                try { audio.playbackRate = 1; } catch (_) { }
+            }
+            if (manualLeave || !roomId) {
+                renderUI();
+                return;
+            }
+            renderUI();
+            const delay = Math.min(8000, 1000 * Math.pow(2, reconnectAttempt++));
+            reconnectTimer = setTimeout(() => {
+                if (!manualLeave && roomId) connect(roomId, false);
+            }, delay);
+        };
+
+        ws.onerror = () => {
+            if (!connected && reconnectAttempt === 0) {
+                setError('Could not connect. Make sure the jam-party worker is deployed.');
+            }
+        };
+    }
+
+    async function createRoom() {
+        setError('');
+        saveName(getCleanName());
+        if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+        if (createBtn) createBtn.disabled = true;
+        try {
+            const res = await fetch('/api/party/create', {
+                method: 'POST',
+                headers: hdrs()
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            if (!data.roomId) throw new Error('Missing roomId');
+            connect(data.roomId, true);
+        } catch (err) {
+            console.error('[Party] Create room failed:', err);
+            setError('Failed to create room. Check that the party worker is deployed.');
+        } finally {
+            if (createBtn) createBtn.disabled = false;
+        }
+    }
+
+    function leaveRoom() {
+        manualLeave = true;
+        clearTimers();
+        hideScrubPill();
+        if (ws) {
+            try { ws.close(1000, 'Left party'); } catch (_) { }
+            ws = null;
+        }
+        if (audio) {
+            try { audio.playbackRate = 1; } catch (_) { }
+        }
+        const prevCode = roomId;
+        roomId = '';
+        peerId = '';
+        connected = false;
+        members = [];
+        roomState = null;
+        stateVersion = 0;
+        renderUI();
+        if (prevCode) showToast('Left Listening Party');
+    }
+
+    function openModal(prefillCode = '') {
+        hideSettingsMenu();
+        hideThemeMenu();
+        setError('');
+        if (nameInput && !nameInput.value) {
+            nameInput.value = displayName || '';
+        }
+        if (codeInput && prefillCode) {
+            codeInput.value = prefillCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+        }
+        renderUI();
+        openSpringModal(modalEl, { focusEl: roomId ? null : (prefillCode ? joinBtn : nameInput) });
+    }
+
+    function closeModal() {
+        if (modalEl) closeSpringModal(modalEl);
+    }
+
+    if (sidebarPartyItem) {
+        sidebarPartyItem.onclick = () => {
+            triggerHaptic('IMPACT_LIGHT');
+            openModal();
+        };
+    }
+    if (mobilePartyBtn) {
+        mobilePartyBtn.onclick = () => {
+            triggerHaptic('IMPACT_LIGHT');
+            openModal();
+        };
+    }
+    if (closeBtn) closeBtn.onclick = closeModal;
+    if (createBtn) createBtn.onclick = createRoom;
+    if (joinBtn) {
+        joinBtn.onclick = () => {
+            if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => { });
+            connect(codeInput ? codeInput.value : '', false);
+        };
+    }
+    if (codeInput) {
+        codeInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && joinBtn) joinBtn.click();
+        });
+    }
+    if (codeDisplay) {
+        codeDisplay.onclick = async () => {
+            if (!roomId) return;
+            try {
+                await navigator.clipboard.writeText(roomId);
+                showToast(`Copied room code ${roomId}`);
+            } catch (_) {
+                showToast(`Room code: ${roomId}`);
+            }
+        };
+    }
+    if (copyLinkBtn) {
+        copyLinkBtn.onclick = async () => {
+            if (!roomId) return;
+            const link = `${location.origin}${location.pathname}?party=${encodeURIComponent(roomId)}`;
+            try {
+                await navigator.clipboard.writeText(link);
+                showToast('Copied party invite link');
+            } catch (_) {
+                showToast(`Room code: ${roomId}`);
+            }
+        };
+    }
+    if (syncBtn) syncBtn.onclick = forceResync;
+    if (leaveBtn) leaveBtn.onclick = () => { leaveRoom(); closeModal(); };
+
+    return {
+        get isApplyingRemote() { return isApplyingRemote; },
+        get displayName() { return getCleanName(); },
+        isConnected() { return connected && !!ws && ws.readyState === WebSocket.OPEN; },
+        isRemoteScrubbing() { return Date.now() < remoteScrubUntil; },
+        openModal,
+        sendState(reason = 'sync_state', overrides = {}) {
+            if (!this.isConnected() || isApplyingRemote) return;
+            clearTimeout(queueBroadcastTimer);
+            queueBroadcastTimer = null;
+            sendRaw({
+                type: 'sync_state',
+                queue: serializeQueueForParty(),
+                qIdx,
+                isPlaying: overrides.isPlaying !== undefined ? overrides.isPlaying : !!(audio && !audio.paused),
+                position: overrides.position !== undefined ? overrides.position : (audio ? (audio.currentTime || 0) : 0),
+                repeatMode,
+                reason
+            });
+        },
+        scheduleQueueBroadcast(reason = 'queue_update') {
+            if (!this.isConnected() || isApplyingRemote) return;
+            clearTimeout(queueBroadcastTimer);
+            queueBroadcastTimer = setTimeout(() => {
+                queueBroadcastTimer = null;
+                if (!this.isConnected() || isApplyingRemote) return;
+                sendRaw({
+                    type: 'set_queue',
+                    queue: serializeQueueForParty(),
+                    qIdx,
+                    isPlaying: !!(audio && !audio.paused),
+                    position: audio ? (audio.currentTime || 0) : 0,
+                    reason
+                });
+            }, 40);
+        },
+        sendPlay(pos) {
+            if (!this.isConnected() || isApplyingRemote) return;
+            sendRaw({ type: 'play', position: Number(pos) || 0 });
+        },
+        sendPause(pos) {
+            if (!this.isConnected() || isApplyingRemote) return;
+            sendRaw({ type: 'pause', position: Number(pos) || 0 });
+        },
+        sendSeek(pos, playing) {
+            if (!this.isConnected() || isApplyingRemote) return;
+            clearTimeout(scrubThrottleTimer);
+            scrubThrottleTimer = null;
+            pendingScrubPos = null;
+            sendRaw({ type: 'seek', position: Number(pos) || 0, isPlaying: !!playing });
+        },
+        sendScrubPreview(pos) {
+            if (!this.isConnected() || isApplyingRemote) return;
+            const now = Date.now();
+            if (now - lastScrubSentAt >= 90) {
+                lastScrubSentAt = now;
+                sendRaw({ type: 'scrub_preview', position: Number(pos) || 0 });
+            } else {
+                pendingScrubPos = pos;
+                if (!scrubThrottleTimer) {
+                    scrubThrottleTimer = setTimeout(() => {
+                        scrubThrottleTimer = null;
+                        if (pendingScrubPos !== null && this.isConnected() && !isApplyingRemote) {
+                            lastScrubSentAt = Date.now();
+                            sendRaw({ type: 'scrub_preview', position: Number(pendingScrubPos) || 0 });
+                            pendingScrubPos = null;
+                        }
+                    }, 95);
+                }
+            }
+        },
+        sendTrackEnded() {
+            if (!this.isConnected() || isApplyingRemote) return;
+            sendRaw({ type: 'track_ended', expectedVersion: stateVersion });
+        },
+        checkInviteFromUrl() {
+            try {
+                const url = new URL(window.location.href);
+                const code = (url.searchParams.get('party') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+                if (code.length >= 4) {
+                    url.searchParams.delete('party');
+                    history.replaceState(null, '', url.pathname + url.search + url.hash);
+                    openModal(code);
+                }
+            } catch (_) { }
+        }
+    };
+})();
 
 (async () => { const ok = await checkAuth(); if (ok) init() })();
