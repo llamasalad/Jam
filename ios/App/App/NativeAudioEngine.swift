@@ -31,6 +31,12 @@ final class NativeAudioEngine: NSObject {
     private var preloadDownloadTask: URLSessionDownloadTask?
     private var preloadGeneration: Int = 0
     private var preloadTempFileURLs: [ObjectIdentifier: URL] = [:]
+    private var standbyTrackId: String? = nil
+    private var standbyPlayerItem: AVPlayerItem? = nil
+    private var standbyTempFileURL: URL? = nil
+    private var standbyDownloadTask: URLSessionDownloadTask? = nil
+    private var standbyGeneration: Int = 0
+    private var readyHandledItemIds: Set<ObjectIdentifier> = []
     private var isManuallyChangingItem = false
     private var artworkGeneration: Int = 0
     private var uiTimeTickCount = 0
@@ -67,8 +73,22 @@ final class NativeAudioEngine: NSObject {
         if let pending = pendingSeekPosition {
             return pending
         }
+        if let recent = recentSeekTarget {
+            let age = CACurrentMediaTime() - recent.timestamp
+            if age < 0.6 {
+                return recent.time + (isCurrentlyPlaying ? age : 0)
+            }
+        }
         let ct = player?.currentTime().seconds ?? 0
         return ct.isNaN ? 0 : ct
+    }
+
+    var hasPendingSeek: Bool {
+        if pendingSeekPosition != nil { return true }
+        if let recent = recentSeekTarget, (CACurrentMediaTime() - recent.timestamp) < 0.6 {
+            return true
+        }
+        return false
     }
 
     func liveCurrentTime() -> Double {
@@ -244,7 +264,13 @@ final class NativeAudioEngine: NSObject {
 
     // MARK: - Playback Controls
 
-    func loadTrack(url: URL, meta: NativeTrackPlaybackMeta, autoPlay: Bool, seekTo: Double? = nil) {
+    func loadTrack(
+        url: URL,
+        meta: NativeTrackPlaybackMeta,
+        autoPlay: Bool,
+        seekTo: Double? = nil,
+        liveSeekResolver: (@MainActor () -> Double?)? = nil
+    ) {
         isManuallyChangingItem = true
         defer { isManuallyChangingItem = false }
 
@@ -254,11 +280,39 @@ final class NativeAudioEngine: NSObject {
         let validSeek = (seekTo != nil && seekTo!.isFinite && seekTo! > 0) ? seekTo : nil
         pendingSeekPosition = validSeek
         shouldPlayAfterPendingSeek = autoPlay
+        recentSeekTarget = nil
         uiTimeTickCount = 0
+
+        // Consume matching standby pre-buffered item before teardown
+        var reusedStandbyItem: AVPlayerItem? = nil
+        var reusedStandbyTempURL: URL? = nil
+        if standbyTrackId == meta.trackId,
+           let cached = standbyPlayerItem,
+           cached.status != .failed {
+            reusedStandbyItem = cached
+            reusedStandbyTempURL = standbyTempFileURL
+            standbyGeneration += 1
+            standbyDownloadTask?.cancel()
+            standbyDownloadTask = nil
+            standbyTrackId = nil
+            standbyPlayerItem = nil
+            standbyTempFileURL = nil
+        } else {
+            clearStandbyPreload()
+        }
 
         teardownPlayer()
 
-        let (playerItem, _) = createPlayerItem(url: url, suffix: meta.suffix)
+        let playerItem: AVPlayerItem
+        if let reused = reusedStandbyItem {
+            playerItem = reused
+            if let tempURL = reusedStandbyTempURL {
+                preloadTempFileURLs[ObjectIdentifier(playerItem)] = tempURL
+            }
+        } else {
+            let (createdItem, _) = createPlayerItem(url: url, suffix: meta.suffix)
+            playerItem = createdItem
+        }
         metadataMap[ObjectIdentifier(playerItem)] = meta
 
         let queuePlayer = AVQueuePlayer(playerItem: playerItem)
@@ -266,16 +320,17 @@ final class NativeAudioEngine: NSObject {
         self.player = queuePlayer
         attachAudioMixIfNeeded(to: playerItem, meta: meta)
 
-        if autoPlay && validSeek == nil {
+        if autoPlay {
             try? AVAudioSession.sharedInstance().setActive(true)
+        }
+
+        if autoPlay && validSeek == nil {
             queuePlayer.play()
             updateNowPlayingInfo(elapsed: 0.0, rate: 1.0)
             onPlayingChanged?(true)
         } else {
             updateNowPlayingInfo(elapsed: validSeek ?? 0.0, rate: 0.0)
-            if !autoPlay {
-                onPlayingChanged?(false)
-            }
+            onPlayingChanged?(autoPlay)
         }
 
         if !meta.coverUrl.isEmpty {
@@ -283,33 +338,57 @@ final class NativeAudioEngine: NSObject {
         }
 
         let itemId = ObjectIdentifier(playerItem)
-        let statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] item, _ in
+        let statusObserver = playerItem.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 if item.status == .readyToPlay, self.player?.currentItem === item {
+                    let readyId = ObjectIdentifier(item)
+                    guard !self.readyHandledItemIds.contains(readyId) else { return }
+                    self.readyHandledItemIds.insert(readyId)
+
                     let rawDur = CMTimeGetSeconds(item.duration)
                     let dur = (!rawDur.isNaN && rawDur > 0) ? rawDur : self.currentDuration
                     if dur > 0 {
                         self.currentDuration = dur
                     }
-                    if let targetSeek = self.pendingSeekPosition {
-                        let cmTime = CMTime(seconds: targetSeek, preferredTimescale: 1000)
-                        self.player?.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+
+                    let resolvedLiveSeek = liveSeekResolver?()
+                    let targetSeek: Double?
+                    if let pending = self.pendingSeekPosition {
+                        targetSeek = (resolvedLiveSeek != nil && resolvedLiveSeek!.isFinite && resolvedLiveSeek! > 0) ? resolvedLiveSeek : pending
+                    } else if let fresh = resolvedLiveSeek, fresh.isFinite && fresh > 0 {
+                        targetSeek = fresh
+                    } else {
+                        targetSeek = nil
+                    }
+
+                    if let targetSeek {
+                        let clampedTarget = max(0, self.currentDuration > 0 ? min(targetSeek, max(0, self.currentDuration - 0.15)) : targetSeek)
+                        let cmTime = CMTime(seconds: clampedTarget, preferredTimescale: 1000)
+                        let tol = liveSeekResolver != nil ? CMTime(seconds: 0.15, preferredTimescale: 1000) : .zero
+                        self.recentSeekTarget = (clampedTarget, CACurrentMediaTime())
+                        self.player?.seek(to: cmTime, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
                             Task { @MainActor [weak self] in
                                 guard let self, self.player?.currentItem === item else { return }
-                                if finished && self.pendingSeekPosition == targetSeek {
-                                    self.pendingSeekPosition = nil
-                                }
+                                self.pendingSeekPosition = nil
+                                self.recentSeekTarget = nil
                                 if self.shouldPlayAfterPendingSeek {
                                     self.shouldPlayAfterPendingSeek = false
                                     self.play()
                                 }
-                                self.updateNowPlayingInfo(elapsed: targetSeek)
-                                self.onTimeUpdate?(targetSeek, true)
+                                self.updateNowPlayingInfo(elapsed: clampedTarget)
+                                self.onTimeUpdate?(clampedTarget, true)
                                 self.onReady?(self.currentDuration)
                             }
                         }
                     } else {
+                        self.pendingSeekPosition = nil
+                        if self.shouldPlayAfterPendingSeek && !self.isCurrentlyPlaying {
+                            self.shouldPlayAfterPendingSeek = false
+                            self.play()
+                        } else {
+                            self.shouldPlayAfterPendingSeek = false
+                        }
                         self.updateNowPlayingInfo()
                         self.onReady?(self.currentDuration)
                     }
@@ -435,24 +514,31 @@ final class NativeAudioEngine: NSObject {
         }
     }
 
-    func seek(to seconds: Double) {
+    func seek(to seconds: Double, relaxedTolerance: Bool = false, playAfterSeek: Bool = false) {
         guard let player, seconds.isFinite else { return }
         let clamped = max(0, seconds)
         recentSeekTarget = (clamped, CACurrentMediaTime())
-        if pendingSeekPosition != nil, player.currentItem?.status != .readyToPlay {
+        if player.currentItem?.status != .readyToPlay {
             pendingSeekPosition = clamped
+            if playAfterSeek {
+                shouldPlayAfterPendingSeek = true
+            }
             updateNowPlayingInfo(elapsed: clamped)
             onTimeUpdate?(clamped, true)
             return
         }
         pendingSeekPosition = nil
         let cmTime = CMTime(seconds: clamped, preferredTimescale: 1000)
-        player.seek(to: cmTime, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] finished in
+        let tol = relaxedTolerance ? CMTime(seconds: 0.15, preferredTimescale: 1000) : .zero
+        player.seek(to: cmTime, toleranceBefore: tol, toleranceAfter: tol) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, finished else { return }
+                guard let self, self.player === player else { return }
                 self.recentSeekTarget = nil
                 self.updateNowPlayingInfo(elapsed: clamped)
                 self.onTimeUpdate?(clamped, true)
+                if playAfterSeek {
+                    self.play()
+                }
             }
         }
     }
@@ -463,11 +549,100 @@ final class NativeAudioEngine: NSObject {
         pendingSeekPosition = nil
         shouldPlayAfterPendingSeek = false
         recentSeekTarget = nil
+        clearStandbyPreload()
         teardownPlayer()
         currentMeta = nil
         currentDuration = 0
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         onPlayingChanged?(false)
+    }
+
+    // MARK: - Party Standby Preloading (pre-warms next track without auto-advancing)
+
+    func clearStandbyPreload() {
+        standbyGeneration += 1
+        standbyDownloadTask?.cancel()
+        standbyDownloadTask = nil
+        standbyTrackId = nil
+        standbyPlayerItem = nil
+        if let tempURL = standbyTempFileURL {
+            standbyTempFileURL = nil
+            try? FileManager.default.removeItem(at: tempURL)
+        }
+    }
+
+    func preloadStandby(url: URL, meta: NativeTrackPlaybackMeta) {
+        if standbyTrackId == meta.trackId, let existing = standbyPlayerItem, existing.status != .failed {
+            return
+        }
+        clearStandbyPreload()
+        standbyGeneration += 1
+        let expectedGen = standbyGeneration
+
+        let urlStr = url.absoluteString
+        let isTranscodedStream = urlStr.contains("maxBitRate=") || urlStr.contains("format=mp3")
+        if url.isFileURL || !isTranscodedStream {
+            let (item, asset) = createPlayerItem(url: url, suffix: meta.suffix)
+            standbyTrackId = meta.trackId
+            standbyPlayerItem = item
+            Task.detached(priority: .utility) {
+                _ = try? await asset.load(.isPlayable, .duration)
+            }
+            return
+        }
+
+        var request = URLRequest(url: url)
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let task = URLSession.shared.downloadTask(with: request) { [weak self] tempLocation, response, error in
+            guard error == nil,
+                  let tempLocation,
+                  let httpResponse = response as? HTTPURLResponse,
+                  (200..<300).contains(httpResponse.statusCode) else {
+                return
+            }
+            let fm = FileManager.default
+            if let attrs = try? fm.attributesOfItem(atPath: tempLocation.path),
+               let fileSize = attrs[.size] as? UInt64,
+               fileSize == 0 {
+                return
+            }
+            let destURL = fm.temporaryDirectory.appendingPathComponent("jam_preload_\(UUID().uuidString).mp3")
+            do {
+                if fm.fileExists(atPath: destURL.path) {
+                    try fm.removeItem(at: destURL)
+                }
+                try fm.moveItem(at: tempLocation, to: destURL)
+            } catch {
+                return
+            }
+            let validationAsset = AVURLAsset(url: destURL, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+            Task { [weak self] in
+                let isPlayable = (try? await validationAsset.load(.isPlayable)) ?? false
+                let durationCM = (try? await validationAsset.load(.duration)) ?? .invalid
+                let loadedDur = CMTimeGetSeconds(durationCM)
+                let validDuration = !loadedDur.isNaN && loadedDur > 0 && (meta.isPreview || meta.duration <= 10 || loadedDur >= meta.duration * 0.90)
+
+                await MainActor.run { [weak self] in
+                    guard let self,
+                          isPlayable,
+                          validDuration,
+                          self.standbyGeneration == expectedGen else {
+                        try? FileManager.default.removeItem(at: destURL)
+                        return
+                    }
+                    self.standbyDownloadTask = nil
+                    let (item, asset) = self.createPlayerItem(url: destURL, suffix: "mp3")
+                    self.standbyTrackId = meta.trackId
+                    self.standbyPlayerItem = item
+                    self.standbyTempFileURL = destURL
+                    Task.detached(priority: .utility) {
+                        _ = try? await asset.load(.isPlayable, .duration)
+                    }
+                }
+            }
+        }
+        standbyDownloadTask = task
+        task.resume()
     }
 
     // MARK: - Gapless Preloading (with all 3 transcoded safeguards)
@@ -817,6 +992,7 @@ final class NativeAudioEngine: NSObject {
         playerItemStatusObservers.removeValue(forKey: id)
         metadataMap.removeValue(forKey: id)
         failedItemIds.remove(id)
+        readyHandledItemIds.remove(id)
         if let fileURL = preloadTempFileURLs.removeValue(forKey: id) {
             try? FileManager.default.removeItem(at: fileURL)
         }
@@ -843,6 +1019,7 @@ final class NativeAudioEngine: NSObject {
         playerItemStatusObservers.removeAll()
         metadataMap.removeAll()
         failedItemIds.removeAll()
+        readyHandledItemIds.removeAll()
         timeControlStatusObserver?.invalidate()
         timeControlStatusObserver = nil
         currentItemObserver?.invalidate()

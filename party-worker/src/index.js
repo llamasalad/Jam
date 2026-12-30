@@ -251,6 +251,19 @@ export class PartyRoom extends DurableObject {
     let changed = false;
     let reason = msg.reason || msg.type;
 
+    if (msg.type === "sync_request") {
+      this.sendJson(ws, {
+        type: "state",
+        state,
+        members: this.getMembers(),
+        originPeerId: "server",
+        reason: "sync_existing",
+        actorName: "",
+        serverTime: now,
+      });
+      return;
+    }
+
     if (msg.type === "sync_state" || msg.type === "set_queue") {
       // Allow seeding only if requested as seed when room is empty, or always apply explicit edits
       if (msg.seedIfEmpty && state.queue.length > 0) {
@@ -313,11 +326,21 @@ export class PartyRoom extends DurableObject {
       state.version += 1;
       changed = true;
     } else if (msg.type === "track_ended") {
-      // Deduplicate track_ended across peers using expectedVersion + expectedIdx
+      // Deduplicate track_ended across peers using expectedVersion; if stale, return
+      // current room state so the peer never stalls silently at EOF.
       if (
         typeof msg.expectedVersion === "number" &&
         msg.expectedVersion !== state.version
       ) {
+        this.sendJson(ws, {
+          type: "state",
+          state,
+          members: this.getMembers(),
+          originPeerId: "server",
+          reason: "sync_existing",
+          actorName: "",
+          serverTime: now,
+        });
         return;
       }
       if (!state.queue.length || state.qIdx < 0) return;

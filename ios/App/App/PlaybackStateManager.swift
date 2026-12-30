@@ -417,7 +417,12 @@ final class PlaybackStateManager {
         }
     }
 
-    private func loadAndPlayCurrent(autoPlay: Bool, seekTo: Double? = nil, retryNonce: Int? = nil) {
+    private func loadAndPlayCurrent(
+        autoPlay: Bool,
+        seekTo: Double? = nil,
+        retryNonce: Int? = nil,
+        liveSeekResolver: (@MainActor () -> Double?)? = nil
+    ) {
         guard let track = currentTrack else { return }
         guard let streamURL = JamAPIClient.shared.streamURL(for: track, quality: currentQuality, retryNonce: retryNonce) else {
             return
@@ -437,7 +442,7 @@ final class PlaybackStateManager {
         }
         persistPlaybackPosition(force: true)
 
-        engine.loadTrack(url: streamURL, meta: meta, autoPlay: autoPlay, seekTo: seekTo)
+        engine.loadTrack(url: streamURL, meta: meta, autoPlay: autoPlay, seekTo: seekTo, liveSeekResolver: liveSeekResolver)
 
         if retryNonce == nil {
             if autoPlay {
@@ -551,8 +556,9 @@ final class PlaybackStateManager {
         currentTime = time
         updateActiveLyricIndexOnly(time)
         persistPlaybackPosition(force: true)
-        engine.seek(to: time)
-        if ListeningPartyManager.shared.isConnected && !ListeningPartyManager.shared.isApplyingRemote {
+        let inParty = ListeningPartyManager.shared.isConnected
+        engine.seek(to: time, relaxedTolerance: inParty)
+        if inParty && !ListeningPartyManager.shared.isApplyingRemote {
             ListeningPartyManager.shared.sendSeek(position: time, isPlaying: isPlaying)
         }
     }
@@ -849,10 +855,7 @@ final class PlaybackStateManager {
 
     // MARK: - Gapless Preloading
 
-    private func nextTrackForPreload() -> JamTrack? {
-        if ListeningPartyManager.shared.isConnected {
-            return nil
-        }
+    private func nextQueueTrack() -> JamTrack? {
         guard !nativeQueue.isEmpty && queueIndex >= 0 && queueIndex < nativeQueue.count else { return nil }
         if repeatMode == "one" {
             return nativeQueue[queueIndex]
@@ -867,9 +870,12 @@ final class PlaybackStateManager {
 
     func schedulePreloadNext(force: Bool = false) {
         preloadRetryTask?.cancel()
-        guard let nextTrack = nextTrackForPreload() else {
+        let inParty = ListeningPartyManager.shared.isConnected
+
+        guard let nextTrack = nextQueueTrack() else {
             lastPreloadKey = nil
             engine.clearPreloadedNext()
+            engine.clearStandbyPreload()
             return
         }
 
@@ -885,16 +891,27 @@ final class PlaybackStateManager {
         guard let nextURL = JamAPIClient.shared.streamURL(for: nextTrack, quality: currentQuality) else {
             lastPreloadKey = nil
             engine.clearPreloadedNext()
+            engine.clearStandbyPreload()
             return
         }
 
-        let key = "\(nextTrack.id)|\(currentQuality)|\(repeatMode)"
+        let modePrefix = inParty ? "standby" : "gapless"
+        let key = "\(modePrefix)|\(nextTrack.id)|\(currentQuality)|\(repeatMode)"
         if !force && key == lastPreloadKey {
             return
         }
         lastPreloadKey = key
         let meta = makePlaybackMeta(for: nextTrack)
-        engine.preloadNext(url: nextURL, meta: meta)
+
+        if inParty {
+            // Keep AVQueuePlayer single-item so the DO coordinates track_ended,
+            // while pre-warming the next track into standby for instant ~0ms starts.
+            engine.clearPreloadedNext()
+            engine.preloadStandby(url: nextURL, meta: meta)
+        } else {
+            engine.clearStandbyPreload()
+            engine.preloadNext(url: nextURL, meta: meta)
+        }
     }
 
     // MARK: - Canvas Map
@@ -1332,6 +1349,7 @@ final class PlaybackStateManager {
     func handlePartyDidConnect() {
         lastPreloadKey = nil
         engine.clearPreloadedNext()
+        schedulePreloadNext(force: true)
     }
 
     func handlePartyDidLeave() {
@@ -1344,15 +1362,17 @@ final class PlaybackStateManager {
             syncQueueDictionaries()
             saveQueueState()
         }
+        lastPreloadKey = nil
+        engine.clearStandbyPreload()
         schedulePreloadNext(force: true)
     }
 
-    func applyPartySeek(to seconds: Double) {
+    func applyPartySeek(to seconds: Double, relaxedTolerance: Bool = true, playAfterSeek: Bool = false) {
         guard seconds.isFinite && seconds >= 0 else { return }
         currentTime = seconds
         updateActiveLyricIndexOnly(seconds)
         persistPlaybackPosition(force: true)
-        engine.seek(to: seconds)
+        engine.seek(to: seconds, relaxedTolerance: relaxedTolerance, playAfterSeek: playAfterSeek)
     }
 
     func applyPartyRemoteState(
@@ -1438,18 +1458,36 @@ final class PlaybackStateManager {
         let trackChanged = targetTrack.id != prevTrackId || !engine.hasActiveItem
 
         if trackChanged {
-            loadAndPlayCurrent(autoPlay: remotePlaying, seekTo: targetPos > 0.35 ? targetPos : nil)
+            let isMidSongJoin = (reason == "welcome" || reason == "sync_existing" || targetPos > 1.2)
+            let initialSeek: Double? = (isMidSongJoin && targetPos > 0.5) ? targetPos : nil
+            loadAndPlayCurrent(
+                autoPlay: remotePlaying,
+                seekTo: initialSeek,
+                liveSeekResolver: {
+                    guard let live = ListeningPartyManager.shared.liveExpectedPositionForCurrentRoom() else {
+                        return nil
+                    }
+                    if isMidSongJoin {
+                        return live > 0.5 ? live : nil
+                    }
+                    // On fresh track_change / track_ended, play cleanly from 0:00 if
+                    // ready within 1.2s (e.g. standby pre-buffer hit); otherwise snap once.
+                    return live > 1.2 ? live : nil
+                }
+            )
         } else {
             let livePos = engine.liveCurrentTime()
-            if reason == "seek" || reason == "track_ended" || abs(targetPos - livePos) > 0.45 {
-                applyPartySeek(to: targetPos)
-            }
-            if remotePlaying {
+            let needsSeek = (reason == "seek" || reason == "track_ended" || abs(targetPos - livePos) > 0.85)
+            if needsSeek {
+                applyPartySeek(to: targetPos, relaxedTolerance: true, playAfterSeek: remotePlaying)
+                if !remotePlaying && engine.isCurrentlyPlaying {
+                    engine.pause()
+                }
+            } else if remotePlaying {
                 if !engine.isCurrentlyPlaying {
                     engine.play()
                 }
             } else {
-                engine.setPlaybackRate(1.0)
                 if engine.isCurrentlyPlaying {
                     engine.pause()
                 }

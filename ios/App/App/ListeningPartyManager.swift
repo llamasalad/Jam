@@ -92,6 +92,7 @@ final class ListeningPartyManager {
     @ObservationIgnored private var queueBroadcastTask: Task<Void, Never>? = nil
     @ObservationIgnored private var scrubThrottleTask: Task<Void, Never>? = nil
     @ObservationIgnored private var remoteScrubClearTask: Task<Void, Never>? = nil
+    @ObservationIgnored private var trackEndedWatchdogTask: Task<Void, Never>? = nil
 
     @ObservationIgnored private var manualLeave: Bool = false
     @ObservationIgnored private var seedOnConnect: Bool = false
@@ -103,6 +104,7 @@ final class ListeningPartyManager {
     @ObservationIgnored private var lastScrubSentAt: TimeInterval = 0
     @ObservationIgnored private var pendingScrubPos: Double? = nil
     @ObservationIgnored private var remoteScrubExpiresAt: TimeInterval = 0
+    @ObservationIgnored private var syncCooldownUntil: TimeInterval = 0
 
     private let wsSession: URLSession
 
@@ -181,6 +183,7 @@ final class ListeningPartyManager {
         guard isConnected, !isApplyingRemote else { return }
         queueBroadcastTask?.cancel()
         queueBroadcastTask = nil
+        markSyncCooldown(3.0)
 
         let playback = PlaybackStateManager.shared
         let pos = position ?? NativeAudioEngine.shared.liveCurrentTime()
@@ -216,6 +219,7 @@ final class ListeningPartyManager {
 
     func sendPlay(position: Double) {
         guard isConnected, !isApplyingRemote else { return }
+        markSyncCooldown(2.5)
         sendJSON(["type": "play", "position": max(0, position)])
     }
 
@@ -229,6 +233,7 @@ final class ListeningPartyManager {
         scrubThrottleTask?.cancel()
         scrubThrottleTask = nil
         pendingScrubPos = nil
+        markSyncCooldown(2.5)
         sendJSON([
             "type": "seek",
             "position": max(0, position),
@@ -262,10 +267,29 @@ final class ListeningPartyManager {
 
     func sendTrackEnded() {
         guard isConnected, !isApplyingRemote else { return }
+        markSyncCooldown(3.0)
         sendJSON([
             "type": "track_ended",
             "expectedVersion": stateVersion,
         ])
+        trackEndedWatchdogTask?.cancel()
+        trackEndedWatchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            guard !Task.isCancelled, let self, self.isConnected else { return }
+            self.sendJSON(["type": "sync_request"])
+        }
+    }
+
+    func markSyncCooldown(_ seconds: TimeInterval) {
+        let target = Date().timeIntervalSince1970 + max(0, seconds)
+        if target > syncCooldownUntil {
+            syncCooldownUntil = target
+        }
+    }
+
+    func liveExpectedPositionForCurrentRoom() -> Double? {
+        guard isConnected, let st = roomState else { return nil }
+        return computeExpectedPosition(for: st)
     }
 
     // MARK: - Connection Plumbing
@@ -509,21 +533,20 @@ final class ListeningPartyManager {
     private func runDriftCheck() {
         guard isConnected, let st = roomState, st.isPlaying else { return }
         guard !isRemoteScrubbing, !isApplyingRemote else { return }
+        guard Date().timeIntervalSince1970 >= syncCooldownUntil else { return }
         let engine = NativeAudioEngine.shared
-        guard engine.isCurrentlyPlaying, engine.isItemReadyForPlayback else { return }
+        guard engine.isCurrentlyPlaying, engine.isItemReadyForPlayback, !engine.hasPendingSeek else { return }
 
         let expected = computeExpectedPosition(for: st)
         let current = engine.liveCurrentTime()
-        let drift = expected - current
-        let absDrift = abs(drift)
+        let absDrift = abs(expected - current)
 
-        if absDrift < 0.08 {
-            engine.setPlaybackRate(1.0)
-        } else if absDrift <= 0.50 {
-            engine.setPlaybackRate(drift > 0 ? 1.04 : 0.96)
-        } else {
-            engine.setPlaybackRate(1.0)
-            PlaybackStateManager.shared.applyPartySeek(to: expected)
+        // Avoid AVPlayer.rate micro-nudging (which re-initializes CoreAudio time-pitch DSP
+        // and causes audible glitches on iOS). Only correct meaningful drift (>1.0s) with
+        // relaxed seek tolerance and a post-seek cooldown.
+        if absDrift > 1.0 {
+            markSyncCooldown(2.5)
+            PlaybackStateManager.shared.applyPartySeek(to: expected, relaxedTolerance: true, playAfterSeek: false)
         }
     }
 
@@ -549,11 +572,16 @@ final class ListeningPartyManager {
     private func applyRemoteState(_ st: PartyRoomStateDTO, originPeerId: String, reason: String) {
         roomState = st
         stateVersion = st.version
+        trackEndedWatchdogTask?.cancel()
+        trackEndedWatchdogTask = nil
         clearRemoteScrub()
 
         if !originPeerId.isEmpty && originPeerId == peerId && reason != "track_ended" && reason != "sync_existing" {
             return
         }
+
+        let cooldown: TimeInterval = (reason == "track_change" || reason == "track_ended" || reason == "welcome" || reason == "sync_existing") ? 3.0 : 2.5
+        markSyncCooldown(cooldown)
 
         let targetPos = computeExpectedPosition(for: st)
         isApplyingRemote = true
@@ -638,6 +666,7 @@ final class ListeningPartyManager {
         queueBroadcastTask?.cancel()
         scrubThrottleTask?.cancel()
         remoteScrubClearTask?.cancel()
+        trackEndedWatchdogTask?.cancel()
 
         receiveTask = nil
         pingTask = nil
@@ -647,6 +676,8 @@ final class ListeningPartyManager {
         queueBroadcastTask = nil
         scrubThrottleTask = nil
         remoteScrubClearTask = nil
+        trackEndedWatchdogTask = nil
+        syncCooldownUntil = 0
     }
 
     static func normalizeCode(_ raw: String) -> String {
